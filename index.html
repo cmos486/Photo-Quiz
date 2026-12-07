@@ -1608,7 +1608,8 @@
 
         async fetchState() {
           try {
-            const res = await fetch('/api/state');
+            // Admin token: only an authenticated admin receives the photo authors (author_id)
+            const res = await fetch('/api/state', this.view === 'admin' && this.adminToken ? { headers: { 'X-Admin-Token': this.adminToken } } : undefined);
             const data = await res.json();
             this.authors = data.authors;
             this.photos = data.photos;

@@ -614,6 +614,16 @@ app.get('/api/admin/whoami', requireAdmin, (req, res) => {
 app.get('/api/state', (req, res) => {
   const state = getFullState();
   const theme = state.session.theme || 'none';
+  // Photo authors are the answers: only an authenticated admin sees them all. Everyone else gets
+  // no author_id, except the current photo's once it has been revealed.
+  const token = req.headers['x-admin-token'];
+  if (!(token && adminTokens.has(token))) {
+    state.photos = state.photos.map(({ author_id, ...p }) => p);
+    if (state.currentPhoto && state.session.state !== 'revealed') {
+      const { author_id, ...p } = state.currentPhoto;
+      state.currentPhoto = p;
+    }
+  }
   res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, theme, musicUrl: musicUrl(theme), ...autoInfo(state.session) });
 });
 

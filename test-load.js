@@ -33,6 +33,7 @@ const stats = {
   acksOk: 0,
   acksFailed: 0,
   roundsPlayed: 0,
+  authorLeaks: [], // public /api/state exposing photo authors it shouldn't
   voteResultsReceived: 0,
   connectTimes: [],
   voteTimes: [],
@@ -133,6 +134,19 @@ function castVote(socket) {
   const randomAuthor = authors[Math.floor(Math.random() * authors.length)];
   socket.timeout(10000).emit('vote', { playerId: socket.playerId, authorId: randomAuthor.id, photoId: currentPhotoId }, done);
   stats.votesSent++;
+}
+
+// Public /api/state (no admin token) must never carry author_id, except the current photo once revealed
+async function checkPublicAuthors(phase) {
+  try {
+    const d = await (await fetch(`${SERVER_URL}/api/state`)).json();
+    const revealedId = d.session.state === 'revealed' && d.currentPhoto ? d.currentPhoto.id : null;
+    const leaked = (d.photos || []).filter(p => p.author_id != null).map(p => p.id);
+    if (d.currentPhoto && d.currentPhoto.author_id != null && d.currentPhoto.id !== revealedId) leaked.push(d.currentPhoto.id);
+    if (leaked.length) stats.authorLeaks.push(`${phase} ronda ${d.itemIndex + 1}: fotos ${[...new Set(leaked)].join(',')}`);
+  } catch (e) {
+    stats.authorLeaks.push(`${phase}: no se pudo leer /api/state (${e.message})`);
+  }
 }
 
 const roundKey = () => current && (current.itemType === 'question' ? 'q' + (current.question && current.question.id) : 'p' + current.currentPhotoId);
@@ -237,9 +251,11 @@ async function run() {
       await new Promise(r => setTimeout(r, 20)); // Small delay between votes
     }
     await new Promise(r => setTimeout(r, 1000)); // acks
+    await checkPublicAuthors('jugando');
     if (DRIVE) {
       await admin('POST', '/api/game/reveal');
       await new Promise(r => setTimeout(r, 1000)); // results
+      await checkPublicAuthors('revelada');
       if (current.itemIndex + 1 >= current.totalItems) await admin('POST', '/api/game/finish');
       else await admin('POST', '/api/game/next');
     }
@@ -261,6 +277,7 @@ async function run() {
   console.log(`  Votos enviados (foto): ${stats.votesSent}`);
   console.log(`  Respuestas (pregunta): ${stats.answersSent}`);
   console.log(`  Confirmadas / fallidas: ${stats.acksOk} / ${stats.acksFailed}`);
+  console.log(`  Autores filtrados en /api/state: ${stats.authorLeaks.length ? stats.authorLeaks.join(' | ') : 'ninguno'}`);
   console.log(`  Resultados recibidos:  ${stats.voteResultsReceived}`);
   console.log('');
 
