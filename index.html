@@ -266,15 +266,57 @@
           <p class="text-gray-500 mt-6 text-xl" x-text="players.filter(p => onlinePlayers.includes(p.id)).length + ' jugadores conectados'"></p>
       </div>
 
+      <!-- TV: Pregunta (jugando o revelada) -->
+      <template x-if="(gameState === 'playing' || gameState === 'revealed') && itemType === 'question' && question">
+        <div class="flex flex-col min-h-screen p-8 relative" data-testid="tv-question">
+          <div class="absolute top-4 right-6 text-gray-400 text-sm bg-black/60 px-3 py-1 rounded-full"
+               x-text="roundLabel + ' ' + (currentPhotoIndex + 1) + ' / ' + totalPhotos"></div>
+          <div x-show="gameState === 'revealed' && autoMode === 'auto' && autoPending && autoPending.action === 'next'"
+               class="absolute top-4 left-1/2 -translate-x-1/2 text-white text-lg bg-black/60 px-4 py-1 rounded-full"
+               x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : 'Siguiente ronda en ') + autoSecondsLeft + ' s'"></div>
+          <div class="flex-1 flex flex-col items-center justify-center max-w-6xl w-full mx-auto">
+            <h2 class="text-5xl font-bold text-center leading-tight mb-10 pq-title" x-text="question.text"></h2>
+            <div class="grid grid-cols-2 gap-5 w-full">
+              <template x-for="(opt, i) in question.options" :key="i">
+                <div class="rounded-2xl px-6 py-6 flex items-center gap-5 text-3xl font-bold shadow-2xl transition"
+                     :style="'background:' + optionColors[i] + ';' + (questionReveal && i !== questionReveal.correctIndex ? 'opacity:0.3;' : '') + (questionReveal && i === questionReveal.correctIndex ? 'outline: 6px solid #fff;' : '')">
+                  <span class="w-14 h-14 shrink-0 rounded-xl bg-black/25 flex items-center justify-center" x-text="optionLetters[i]"></span>
+                  <span class="flex-1" x-text="opt"></span>
+                  <span x-show="questionReveal" class="shrink-0 text-4xl" x-text="questionReveal ? (i === questionReveal.correctIndex ? '✓ ' : '') + (questionReveal.counts[i] || 0) : ''"></span>
+                </div>
+              </template>
+            </div>
+            <div x-show="gameState === 'playing'" class="text-gray-400 text-2xl mt-8">
+              <span x-text="totalVoters"></span>/<span x-text="totalPlayers"></span> respuestas
+            </div>
+          </div>
+          <!-- Ranking tras revelar -->
+          <div x-show="gameState === 'revealed'" class="bg-gray-900 px-6 py-4 rounded-xl pq-panel">
+            <div class="max-w-4xl mx-auto">
+              <h3 class="text-center text-lg font-bold mb-3 pq-title">Ranking</h3>
+              <div class="grid gap-2" :style="'grid-template-columns: repeat(' + Math.min(ranking.length, 5) + ', 1fr)'">
+                <template x-for="(p, i) in ranking" :key="p.id">
+                  <div class="flex items-center gap-2 bg-gray-800 px-3 py-2 rounded-lg" :class="i < 3 ? 'ring-2 ring-amber-400' : ''">
+                    <span class="text-lg font-bold w-7 text-center shrink-0" x-text="i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1)"></span>
+                    <span class="flex-1 truncate" x-text="p.name"></span>
+                    <span class="font-bold text-amber-400 shrink-0" x-text="p.score + ' pts'"></span>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
+        </div>
+      </template>
+
       <!-- TV: Playing -->
-      <template x-if="gameState === 'playing'">
+      <template x-if="gameState === 'playing' && itemType !== 'question'">
         <div class="flex flex-col min-h-screen">
           <!-- Photo -->
           <div class="flex-1 flex items-center justify-center p-4 bg-black relative">
             <img :src="currentPhotoUrl" class="max-h-[70vh] max-w-full object-contain rounded-lg shadow-2xl" x-show="currentPhotoUrl">
             <!-- Photo counter overlay -->
             <div class="absolute top-4 right-6 text-gray-400 text-sm bg-black/60 px-3 py-1 rounded-full">
-              Foto <span x-text="currentPhotoIndex + 1"></span> / <span x-text="totalPhotos"></span>
+              <span x-text="roundLabel"></span> <span x-text="currentPhotoIndex + 1"></span> / <span x-text="totalPhotos"></span>
             </div>
           </div>
           <!-- Vote bars at bottom -->
@@ -304,17 +346,17 @@
       </template>
 
       <!-- TV: Revealed -->
-      <template x-if="gameState === 'revealed'">
+      <template x-if="gameState === 'revealed' && itemType !== 'question'">
         <div class="flex flex-col min-h-screen">
           <!-- Photo with author reveal -->
           <div class="flex-1 flex items-center justify-center p-4 bg-black relative">
             <img :src="currentPhotoUrl" class="max-h-[55vh] max-w-full object-contain rounded-lg shadow-2xl">
             <div class="absolute top-4 right-6 text-gray-400 text-sm bg-black/60 px-3 py-1 rounded-full">
-              Foto <span x-text="currentPhotoIndex + 1"></span> / <span x-text="totalPhotos"></span>
+              <span x-text="roundLabel"></span> <span x-text="currentPhotoIndex + 1"></span> / <span x-text="totalPhotos"></span>
             </div>
             <div x-show="autoMode === 'auto' && autoPending && autoPending.action === 'next'"
                  class="absolute top-4 left-1/2 -translate-x-1/2 text-white text-lg bg-black/60 px-4 py-1 rounded-full"
-                 x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : 'Siguiente foto en ') + autoSecondsLeft + ' s'"></div>
+                 x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : (mode === 'photos' ? 'Siguiente foto en ' : 'Siguiente ronda en ')) + autoSecondsLeft + ' s'"></div>
             <div class="absolute bottom-6 left-1/2 -translate-x-1/2 bg-gradient-to-r from-amber-500 to-orange-500 px-8 py-3 rounded-2xl photo-reveal shadow-2xl pq-reveal">
               <div class="text-2xl font-bold text-center" x-text="'📸 ' + revealedAuthorName + (theme !== 'none' ? ' ' + themeEmojis[0] : '')"></div>
             </div>
@@ -414,6 +456,11 @@
                 class="px-5 py-3 text-sm font-medium border-b-2 transition -mb-px"
                 :class="adminTab === 'game' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'">
           🎮 Juego
+        </button>
+        <button @click="adminTab = 'questions'; loadBatches()"
+                class="px-5 py-3 text-sm font-medium border-b-2 transition -mb-px"
+                :class="adminTab === 'questions' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'">
+          🧠 Preguntas
         </button>
         <button @click="adminTab = 'stats'; loadHistory()"
                 class="px-5 py-3 text-sm font-medium border-b-2 transition -mb-px"
@@ -542,23 +589,43 @@
               <span x-text="autoMode === 'auto' ? '⚡ Automático' : '✋ Manual'"></span>
             </button>
           </div>
+          <!-- Modo de juego (antes de empezar) -->
+          <div x-show="gameState === 'lobby'" class="mb-3 border rounded-lg p-3 bg-gray-50" data-testid="mode-select">
+            <div class="flex flex-wrap gap-4 text-sm">
+              <label class="flex items-center gap-1"><input type="radio" value="photos" x-model="startMode"> 📷 Solo fotos</label>
+              <label class="flex items-center gap-1"><input type="radio" value="mixed" x-model="startMode"> 🔀 Fotos + preguntas</label>
+              <label class="flex items-center gap-1"><input type="radio" value="questions" x-model="startMode"> 🧠 Solo preguntas</label>
+            </div>
+            <div x-show="startMode !== 'photos'" class="mt-3 text-sm">
+              <p class="text-gray-600 mb-1">Lotes de preguntas:</p>
+              <div x-show="batches.length === 0" class="text-gray-400">No hay lotes. Créalos en la pestaña 🧠 Preguntas.</div>
+              <template x-for="b in batches" :key="b.id">
+                <label class="flex items-center gap-2 py-0.5">
+                  <input type="checkbox" :checked="selectedBatchIds.includes(b.id)" @change="toggleBatch(b.id)">
+                  <span x-text="b.name"></span>
+                  <span class="text-gray-400" x-text="'(' + b.questionCount + ' preguntas)'"></span>
+                </label>
+              </template>
+            </div>
+            <p class="mt-2 text-sm font-medium text-gray-700" x-text="startSummary"></p>
+          </div>
           <p x-show="autoMode === 'auto' && autoPending" class="text-sm text-amber-700 mb-2"
              x-text="autoPending && autoPending.action === 'next'
-               ? (currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : 'Siguiente foto en ') + autoSecondsLeft + ' s'
+               ? (currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : (mode === 'photos' ? 'Siguiente foto en ' : 'Siguiente ronda en ')) + autoSecondsLeft + ' s'
                : 'Revelará al votar todos los conectados (máximo ' + autoSecondsLeft + ' s)'"></p>
           <div class="flex flex-wrap gap-2">
-            <button @click="gameAction('start')" x-show="gameState === 'lobby'"
-                    :disabled="photos.length === 0"
+            <button @click="startGame()" x-show="gameState === 'lobby'"
+                    :disabled="!canStart"
                     class="bg-green-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed">
               ▶ Empezar Juego
             </button>
             <button @click="gameAction('reveal')" x-show="gameState === 'playing'"
                     class="bg-amber-500 text-white px-6 py-2 rounded-lg font-medium hover:bg-amber-600">
-              👁 Revelar Autor
+              <span x-text="itemType === 'question' ? '👁 Revelar Respuesta' : '👁 Revelar Autor'"></span>
             </button>
             <button @click="gameAction('next')" x-show="gameState === 'revealed' && currentPhotoIndex < totalPhotos - 1"
                     class="bg-indigo-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-indigo-700">
-              ⏭ Siguiente Foto
+              <span x-text="mode === 'photos' ? '⏭ Siguiente Foto' : '⏭ Siguiente'"></span>
             </button>
             <button @click="gameAction('finish')" x-show="gameState === 'revealed' && currentPhotoIndex >= totalPhotos - 1"
                     class="bg-blue-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-700">
@@ -575,8 +642,13 @@
             </button>
           </div>
           <div x-show="gameState === 'playing' || gameState === 'revealed'" class="mt-3 text-sm text-gray-500">
-            Foto <span x-text="currentPhotoIndex + 1"></span> de <span x-text="totalPhotos"></span>
-            — <span x-text="totalVoters"></span>/<span x-text="totalPlayers"></span> votos recibidos
+            <span x-text="roundLabel"></span> <span x-text="currentPhotoIndex + 1"></span> de <span x-text="totalPhotos"></span>
+            — <span x-text="totalVoters"></span>/<span x-text="totalPlayers"></span> <span x-text="itemType === 'question' ? 'respuestas recibidas' : 'votos recibidos'"></span>
+            <div x-show="itemType === 'question' && question" class="mt-1 text-gray-700">
+              🧠 <span class="font-medium" x-text="question ? question.text : ''"></span>
+              <span x-show="questionReveal" class="text-green-700" x-text="' → ' + correctOptionText"></span>
+            </div>
+            <div x-show="itemType === 'photo' && mode !== 'photos'" class="mt-1 text-gray-700">📷 Foto</div>
           </div>
         </div>
 
@@ -594,6 +666,76 @@
           </div>
         </div>
 
+      </div>
+
+      <!-- ===== TAB: PREGUNTAS ===== -->
+      <div x-show="adminTab === 'questions'" data-testid="questions-tab">
+        <div class="bg-white rounded-xl shadow p-4 mb-4">
+          <h2 class="font-bold text-gray-700 mb-1">Lotes de preguntas</h2>
+          <p class="text-xs text-gray-500 mb-3">Prepáralos con antelación y elígelos al empezar (modo «Fotos + preguntas» o «Solo preguntas»). No se borran al resetear ni con «Borrar datos».</p>
+          <div class="flex gap-2">
+            <input type="text" x-model="newBatchName" placeholder="Nombre del lote" maxlength="80"
+                   class="flex-1 border rounded-lg px-3 py-2 text-sm" @keydown.enter="createBatch()">
+            <button @click="createBatch()" class="bg-green-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-green-700">+ Lote</button>
+          </div>
+          <p x-show="batchMsg" class="text-sm text-red-600 mt-2" x-text="batchMsg"></p>
+        </div>
+
+        <template x-for="b in batches" :key="b.id">
+          <div class="bg-white rounded-xl shadow p-4 mb-4">
+            <div class="flex flex-wrap items-center gap-2 mb-3">
+              <input type="text" :value="b.name" maxlength="80" class="flex-1 font-bold text-gray-800 border rounded-lg px-2 py-1"
+                     @change="renameBatch(b, $event.target.value)">
+              <span class="text-xs text-gray-400" x-text="b.questionCount + ' preguntas'"></span>
+              <button @click="deleteBatch(b)" class="text-red-500 hover:text-red-700 text-sm">✕ Eliminar lote</button>
+            </div>
+            <ol class="space-y-2 mb-3">
+              <template x-for="(q, qi) in b.questions" :key="q.id">
+                <li class="border rounded-lg p-2 text-sm">
+                  <div class="flex items-start gap-2">
+                    <span class="text-gray-400" x-text="(qi + 1) + '.'"></span>
+                    <div class="flex-1">
+                      <p class="font-medium text-gray-800" x-text="q.text"></p>
+                      <p class="text-gray-500">
+                        <template x-for="(o, oi) in q.options" :key="oi">
+                          <span class="mr-3" :class="oi === q.correctIndex ? 'text-green-700 font-bold' : ''" x-text="optionLetters[oi] + ') ' + o + (oi === q.correctIndex ? ' ✔' : '')"></span>
+                        </template>
+                      </p>
+                    </div>
+                    <button @click="editQuestion(b, q)" class="text-indigo-600 hover:text-indigo-800">Editar</button>
+                    <button @click="deleteQuestion(q)" class="text-red-500 hover:text-red-700">✕</button>
+                  </div>
+                </li>
+              </template>
+            </ol>
+            <!-- Formulario añadir / editar -->
+            <div x-show="qForm.batchId !== b.id">
+              <button @click="newQuestion(b)" class="text-sm bg-indigo-50 text-indigo-700 px-3 py-1 rounded-lg hover:bg-indigo-100">+ Añadir pregunta</button>
+            </div>
+            <div x-show="qForm.batchId === b.id" class="border-2 border-indigo-200 rounded-lg p-3 bg-indigo-50/40 text-sm">
+              <p class="font-medium text-gray-700 mb-2" x-text="qForm.id ? 'Editar pregunta' : 'Nueva pregunta'"></p>
+              <textarea x-model="qForm.text" rows="2" maxlength="300" placeholder="Texto de la pregunta" class="w-full border rounded-lg px-3 py-2 mb-2"></textarea>
+              <template x-for="(o, oi) in qForm.options" :key="oi">
+                <div class="flex items-center gap-2 mb-1">
+                  <label class="flex items-center gap-1" title="Correcta">
+                    <input type="radio" :name="'qcorrect-' + b.id" :checked="qForm.correctIndex === oi" @change="qForm.correctIndex = oi">
+                    <span x-text="optionLetters[oi]"></span>
+                  </label>
+                  <input type="text" maxlength="100" class="flex-1 border rounded-lg px-2 py-1" :placeholder="'Opción ' + optionLetters[oi]"
+                         :value="o" @input="qForm.options[oi] = $event.target.value">
+                  <button x-show="qForm.options.length > 2" @click="removeOption(oi)" class="text-red-500 px-1" title="Quitar opción">✕</button>
+                </div>
+              </template>
+              <button x-show="qForm.options.length < 4" @click="qForm.options.push('')" class="text-indigo-600 text-xs mb-2">+ opción</button>
+              <p class="text-xs text-gray-500 mb-2">Marca con el círculo la opción correcta (2 a 4 opciones).</p>
+              <p x-show="qFormError" class="text-red-600 mb-2" x-text="qFormError"></p>
+              <div class="flex gap-2">
+                <button @click="saveQuestion()" class="bg-indigo-600 text-white px-4 py-1.5 rounded-lg hover:bg-indigo-700">Guardar</button>
+                <button @click="cancelQuestion()" class="text-gray-500 px-3">Cancelar</button>
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
 
       <!-- ===== TAB: ESTADÍSTICAS ===== -->
@@ -661,6 +803,11 @@
             <li><b>Empezar</b>: las fotos se barajan. Cada uno vota en su móvil quién hizo la foto.</li>
             <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final. Acierto = +3 puntos. La partida queda en <i>Estadísticas</i>.</li>
           </ol>
+        </div>
+
+        <div class="bg-white rounded-xl shadow p-4">
+          <h2 class="font-bold text-gray-800 mb-2">🧠 Modos de juego</h2>
+          <p>Antes de empezar, en <i>Juego</i> eliges el modo: <b>📷 Solo fotos</b> (lo de siempre), <b>🔀 Fotos + preguntas</b> (alterna foto y pregunta; lo que sobre va al final) o <b>🧠 Solo preguntas</b> (no hacen falta autores ni fotos). Las preguntas salen de los <b>lotes</b> que marques, que se preparan en la pestaña <i>🧠 Preguntas</i> y no se borran al resetear. Cada pregunta se juega igual que una foto: Revelar → Siguiente, +3 por acierto en el mismo ranking.</p>
         </div>
 
         <div class="bg-white rounded-xl shadow p-4">
@@ -886,17 +1033,43 @@
             <div class="bg-white rounded-2xl shadow border border-gray-100 p-4 sm:p-5 text-left max-w-sm mx-auto pq-card">
               <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-3">Cómo se juega</p>
               <ul class="space-y-3 text-gray-800 text-lg leading-snug">
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">📺</span><span>Mira la <b>foto</b> en la pantalla grande</span></li>
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">👆</span><span>Aquí, toca <b>quién crees</b> que la hizo</span></li>
+                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">📺</span><span>Mira la <b x-text="mode === 'questions' ? 'pregunta' : 'foto'">foto</b> en la pantalla grande</span></li>
+                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">👆</span><span x-show="mode !== 'questions'">Aquí, toca <b>quién crees</b> que la hizo</span><span x-show="mode === 'questions'">Aquí, toca la <b>respuesta</b> correcta</span></li>
                 <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🏆</span><span><b>+3 puntos</b> por acierto</span></li>
               </ul>
             </div>
           </div>
 
-          <!-- Voting -->
-          <div x-show="gameState === 'playing'">
+          <!-- Pregunta: responder -->
+          <div x-show="gameState === 'playing' && itemType === 'question'" data-testid="player-question">
             <div class="text-center mb-4 sm:mb-6">
-              <p class="text-sm sm:text-base text-gray-500">Foto <span x-text="currentPhotoIndex + 1"></span> de <span x-text="totalPhotos"></span></p>
+              <p class="text-sm sm:text-base text-gray-500" x-text="'Ronda ' + (currentPhotoIndex + 1) + ' de ' + totalPhotos"></p>
+              <p class="text-gray-800 font-bold mt-1 text-xl sm:text-2xl" x-text="question ? question.text : ''"></p>
+            </div>
+            <p x-show="voteError" class="text-center text-sm text-red-600 mb-3" x-text="voteError"></p>
+            <div x-show="votePending && !hasVotedCurrent" class="text-center text-indigo-600 py-6 font-medium">Enviando respuesta...</div>
+            <template x-if="!hasVotedCurrent && !votePending && question">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <template x-for="(opt, i) in question.options" :key="i">
+                  <button @click="answer(i)" :style="'background:' + optionColors[i]"
+                          class="w-full text-left px-4 py-5 rounded-xl text-white font-bold text-lg sm:text-xl shadow active:scale-95 transition flex items-center gap-3">
+                    <span class="w-9 h-9 shrink-0 rounded-lg bg-black/25 flex items-center justify-center" x-text="optionLetters[i]"></span>
+                    <span x-text="opt"></span>
+                  </button>
+                </template>
+              </div>
+            </template>
+            <div x-show="hasVotedCurrent" class="text-center py-8 sm:py-12">
+              <div class="text-4xl sm:text-5xl mb-2">✅</div>
+              <p class="text-gray-600 font-medium sm:text-lg">Respuesta registrada</p>
+              <p class="text-gray-400 text-sm sm:text-base">Esperando a que se revele la respuesta...</p>
+            </div>
+          </div>
+
+          <!-- Voting -->
+          <div x-show="gameState === 'playing' && itemType !== 'question'">
+            <div class="text-center mb-4 sm:mb-6">
+              <p class="text-sm sm:text-base text-gray-500"><span x-text="mode === 'photos' ? 'Foto' : 'Ronda'"></span> <span x-text="currentPhotoIndex + 1"></span> de <span x-text="totalPhotos"></span></p>
               <p class="text-gray-700 font-medium mt-1 sm:text-lg">¿Quién hizo esta foto?</p>
               <p class="text-xs sm:text-sm text-gray-400 mt-1">Mira la foto en la pantalla TV</p>
             </div>
@@ -923,7 +1096,21 @@
 
           <!-- Revealed feedback -->
           <div x-show="gameState === 'revealed'" class="text-center py-8 sm:py-12">
-            <template x-if="lastVoteResult !== null">
+            <template x-if="itemType === 'question' && lastVoteResult !== null">
+              <div>
+                <div class="text-5xl sm:text-6xl mb-3" x-text="lastVoteResult.correct ? '🎉' : '😅'"></div>
+                <p class="text-xl sm:text-2xl font-bold" :class="lastVoteResult.correct ? 'text-green-600' : 'text-red-500'"
+                   x-text="lastVoteResult.correct ? 'Correcto +' + lastVoteResult.points : 'Incorrecto, era: ' + correctOptionText"></p>
+              </div>
+            </template>
+            <template x-if="itemType === 'question' && lastVoteResult === null">
+              <div>
+                <div class="text-5xl sm:text-6xl mb-3">👀</div>
+                <p class="text-gray-500 sm:text-lg">No respondiste en esta ronda</p>
+                <p class="text-gray-500 mt-2 sm:text-lg" x-text="'Era: ' + correctOptionText"></p>
+              </div>
+            </template>
+            <template x-if="itemType !== 'question' && lastVoteResult !== null">
               <div>
                 <div class="text-5xl sm:text-6xl mb-3" x-text="lastVoteResult.correct ? '🎉' : '😅'"></div>
                 <p class="text-xl sm:text-2xl font-bold" :class="lastVoteResult.correct ? 'text-green-600' : 'text-red-500'"
@@ -931,7 +1118,7 @@
                 <p class="text-gray-500 mt-2 sm:text-lg" x-text="'Era: ' + lastVoteResult.authorName"></p>
               </div>
             </template>
-            <template x-if="lastVoteResult === null">
+            <template x-if="itemType !== 'question' && lastVoteResult === null">
               <div>
                 <div class="text-5xl sm:text-6xl mb-3">👀</div>
                 <p class="text-gray-500 sm:text-lg">No votaste en esta ronda</p>
@@ -1148,6 +1335,15 @@
         ranking: [],
         revealedAuthorName: '',
         gameUrl: '',
+        // Modo de juego y ronda actual (foto o pregunta). currentPhotoIndex/totalPhotos son el índice
+        // de la ronda y el total de rondas (en modo fotos, lo mismo que antes).
+        mode: 'photos',
+        itemType: null,         // 'photo' | 'question'
+        itemKey: null,          // 'photo:<id>' | 'question:<id>' (detecta el cambio de ronda)
+        question: null,         // { id, text, options } (sin la respuesta)
+        questionReveal: null,   // { correctIndex, counts } solo tras revelar
+        optionLetters: ['A', 'B', 'C', 'D'],
+        optionColors: ['#e21b3c', '#1368ce', '#d89e00', '#26890c'],
 
         // Admin auth
         adminToken: pqSession.get('pq_adminToken') || '',
@@ -1155,6 +1351,15 @@
         adminPassword: '',
         adminLoginError: '',
         adminLoggingIn: false,
+
+        // Admin: lotes de preguntas y modo de inicio
+        batches: [],
+        newBatchName: '',
+        batchMsg: '',
+        qForm: { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null },
+        qFormError: '',
+        startMode: 'photos',
+        selectedBatchIds: [],
 
         // Admin
         adminTab: 'game',
@@ -1204,6 +1409,41 @@
           this.autoTimeout = d.autoTimeout;
           if (settingsChanged) { this.autoDelayInput = d.autoDelay; this.autoTimeoutInput = d.autoTimeout; }
           this.autoPending = d.autoPending ? { action: d.autoPending.action, deadline: Date.now() + d.autoPending.inMs } : null;
+        },
+
+        get roundLabel() {
+          return this.mode === 'photos' ? 'Foto' : 'Ronda';
+        },
+        get correctOptionText() {
+          if (!this.question || !this.questionReveal) return '';
+          return this.question.options[this.questionReveal.correctIndex] || '';
+        },
+        get selectedQuestionCount() {
+          return this.batches.filter(b => this.selectedBatchIds.includes(b.id)).reduce((n, b) => n + b.questionCount, 0);
+        },
+        get startSummary() {
+          const f = this.photos.length + ' fotos', q = this.selectedQuestionCount + ' preguntas';
+          return this.startMode === 'photos' ? f : this.startMode === 'mixed' ? f + ' + ' + q : q;
+        },
+        get canStart() {
+          if (this.startMode === 'photos') return this.photos.length > 0;
+          if (this.startMode === 'mixed') return this.photos.length > 0 && this.selectedQuestionCount > 0;
+          return this.selectedQuestionCount > 0;
+        },
+        // Ronda actual a partir de state_update o /api/state
+        applyItem(d) {
+          if (!d || d.itemIndex === undefined) return;
+          this.mode = d.mode || 'photos';
+          this.itemType = d.itemType || null;
+          this.question = d.question || null;
+          this.questionReveal = d.questionReveal || null;
+          this.currentPhotoIndex = d.itemIndex;
+          this.totalPhotos = d.totalItems;
+        },
+        itemKeyOf(d) {
+          if (d.itemType === 'question') return d.question ? 'question:' + d.question.id : null;
+          const pid = d.currentPhotoId !== undefined ? d.currentPhotoId : (d.currentPhoto ? d.currentPhoto.id : null);
+          return pid != null ? 'photo:' + pid : null;
         },
 
         get themeEmojis() {
@@ -1265,12 +1505,14 @@
           });
 
           this.socket.on('state_update', (data) => {
-            const prevPhotoId = this.currentPhotoId;
+            const prevKey = this.itemKey;
             this.gameState = data.state;
             this.currentPhotoIndex = data.currentPhotoIndex;
             this.currentPhotoUrl = data.photoUrl;
             this.totalPhotos = data.totalPhotos;
             this.currentPhotoId = data.currentPhotoId;
+            this.applyItem(data);
+            this.itemKey = this.itemKeyOf(data);
 
             // Server sends the author list on every state_update: clients that connected
             // before authors existed get vote buttons / TV bars without reloading.
@@ -1287,8 +1529,8 @@
               }
             }
 
-            // Only reset vote status when the photo actually changes (not on reconnect)
-            if (data.currentPhotoId !== prevPhotoId && prevPhotoId !== null) {
+            // Only reset vote status when the round actually changes (not on reconnect)
+            if (this.itemKey !== prevKey && prevKey !== null) {
               this.hasVotedCurrent = false;
               this.lastVoteResult = null;
               this.votePending = false;
@@ -1302,7 +1544,8 @@
 
           // Server tells us if we already voted for the current photo (on join/reconnect)
           this.socket.on('vote_status', (data) => {
-            if (data.photoId !== this.currentPhotoId && this.currentPhotoId !== null) return;
+            if (data.itemKey ? (this.itemKey !== null && data.itemKey !== this.itemKey)
+                             : (data.photoId !== this.currentPhotoId && this.currentPhotoId !== null)) return;
             if (data.hasVoted) {
               this.hasVotedCurrent = true;
               this.votePending = false;
@@ -1328,7 +1571,8 @@
           });
 
           this.socket.on('revealed', (data) => {
-            this.revealedAuthorName = data.authorName;
+            if (data.itemType === 'question') this.questionReveal = { correctIndex: data.correctIndex, counts: data.counts };
+            else this.revealedAuthorName = data.authorName;
             this.ranking = data.ranking.sort((a, b) => b.score - a.score);
           });
 
@@ -1385,6 +1629,8 @@
               this.currentPhotoUrl = data.currentPhoto.url;
               this.currentPhotoId = data.currentPhoto.id;
             }
+            this.applyItem(data);
+            this.itemKey = this.itemKeyOf(data);
             if (data.session.state === 'revealed' && data.currentPhoto) {
               const author = this.authors.find(a => a.id === data.currentPhoto.author_id);
               this.revealedAuthorName = data.currentPhotoAuthorName || (author ? author.name : this.revealedAuthorName);
@@ -1395,6 +1641,7 @@
               this.adminFetch('/api/admin/auto-purge').then(r => r && r.json()).then(d => {
                 if (d) this.autoPurgeDays = d.autoPurgeDays || 0;
               }).catch(() => {});
+              this.loadBatches();
               this.adminFetch('/api/admin/history').then(r => r && r.json()).then(d => {
                 if (d) this.gameHistory = d.games || [];
               }).catch(() => {});
@@ -1446,12 +1693,19 @@
 
         // Vote with server acknowledgement; retries while the connection recovers.
         vote(authorId, attempt = 0) {
+          this.submitVote('vote', { authorId, photoId: this.currentPhotoId }, attempt);
+        },
+        // Answer to a question round: same ack/retry flow as a photo vote; can't be changed
+        answer(optionIndex, attempt = 0) {
+          this.submitVote('answer', { optionIndex, questionId: this.question ? this.question.id : undefined }, attempt);
+        },
+        submitVote(event, payload, attempt = 0) {
           if (this.hasVotedCurrent || (this.votePending && attempt === 0)) return;
-          const photoId = this.currentPhotoId;
+          const key = this.itemKey;
           this.votePending = true;
           this.voteError = '';
-          this.socket.timeout(4000).emit('vote', { playerId: this.playerId, authorId, photoId }, (err, res) => {
-            if (photoId !== this.currentPhotoId) { this.votePending = false; return; }
+          this.socket.timeout(4000).emit(event, { playerId: this.playerId, ...payload }, (err, res) => {
+            if (key !== this.itemKey) { this.votePending = false; return; }
             if (!err && res && res.ok) {
               this.votePending = false;
               this.hasVotedCurrent = true;
@@ -1459,7 +1713,7 @@
             }
             if (!err && res && res.reason === 'closed') {
               this.votePending = false;
-              this.voteError = 'La votación de esta foto ya se cerró';
+              this.voteError = event === 'answer' ? 'Esta pregunta ya se cerró' : 'La votación de esta foto ya se cerró';
               return;
             }
             if (!err && res && res.reason === 'not_joined' && attempt < 5) {
@@ -1467,10 +1721,10 @@
             }
             if (attempt < 5) {
               this.voteError = 'Conexión lenta, reintentando...';
-              setTimeout(() => this.vote(authorId, attempt + 1), 1000);
+              setTimeout(() => this.submitVote(event, payload, attempt + 1), 1000);
             } else {
               this.votePending = false;
-              this.voteError = 'No se pudo enviar el voto. Comprueba tu conexión y vuelve a pulsar.';
+              this.voteError = (event === 'answer' ? 'No se pudo enviar la respuesta.' : 'No se pudo enviar el voto.') + ' Comprueba tu conexión y vuelve a pulsar.';
             }
           });
         },
@@ -1564,6 +1818,96 @@
           } catch (e) {
             console.error('Game action error:', e);
           }
+        },
+
+        async startGame() {
+          const body = { mode: this.startMode };
+          if (this.startMode !== 'photos') body.batchIds = this.batches.filter(b => this.selectedBatchIds.includes(b.id)).map(b => b.id);
+          const res = await this.adminFetch('/api/game/start', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+          });
+          if (!res) return;
+          if (!res.ok) { try { alert((await res.json()).error || 'Error'); } catch { alert('Error'); } }
+          this.fetchState();
+        },
+
+        // --- Lotes de preguntas ---
+        async loadBatches() {
+          const res = await this.adminFetch('/api/admin/batches');
+          if (!res || !res.ok) return;
+          this.batches = (await res.json()).batches || [];
+          // Selección en el orden en que se marcó; descarta lotes borrados
+          this.selectedBatchIds = this.selectedBatchIds.filter(id => this.batches.some(b => b.id === id));
+        },
+        toggleBatch(id) {
+          const i = this.selectedBatchIds.indexOf(id);
+          if (i >= 0) this.selectedBatchIds.splice(i, 1); else this.selectedBatchIds.push(id);
+        },
+        async batchRequest(url, method, body) {
+          this.batchMsg = '';
+          const res = await this.adminFetch(url, {
+            method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+          });
+          if (!res) return null;
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) { this.batchMsg = d.error || 'Error'; return null; }
+          return d;
+        },
+        async createBatch() {
+          const name = this.newBatchName.trim();
+          if (!name) { this.batchMsg = 'Escribe un nombre para el lote'; return; }
+          if (await this.batchRequest('/api/admin/batches', 'POST', { name })) this.newBatchName = '';
+          this.loadBatches();
+        },
+        async renameBatch(b, name) {
+          name = name.trim();
+          if (!name) { this.batchMsg = 'El nombre del lote no puede estar vacío'; this.loadBatches(); return; }
+          await this.batchRequest(`/api/admin/batches/${b.id}`, 'PUT', { name });
+          this.loadBatches();
+        },
+        async deleteBatch(b) {
+          if (!confirm(`¿Eliminar el lote «${b.name}» y sus ${b.questionCount} preguntas? No se puede deshacer.`)) return;
+          await this.batchRequest(`/api/admin/batches/${b.id}`, 'DELETE');
+          if (this.qForm.batchId === b.id) this.cancelQuestion();
+          this.loadBatches();
+        },
+        newQuestion(b) {
+          this.qForm = { batchId: b.id, id: null, text: '', options: ['', '', '', ''], correctIndex: null };
+          this.qFormError = '';
+        },
+        editQuestion(b, q) {
+          this.qForm = { batchId: b.id, id: q.id, text: q.text, options: [...q.options], correctIndex: q.correctIndex };
+          this.qFormError = '';
+        },
+        cancelQuestion() {
+          this.qForm = { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null };
+          this.qFormError = '';
+        },
+        removeOption(i) {
+          this.qForm.options.splice(i, 1);
+          if (this.qForm.correctIndex === i) this.qForm.correctIndex = null;
+          else if (this.qForm.correctIndex > i) this.qForm.correctIndex--;
+        },
+        async saveQuestion() {
+          const f = this.qForm;
+          const body = { text: f.text.trim(), options: f.options.map(o => o.trim()), correctIndex: f.correctIndex };
+          // Misma validación que el servidor
+          if (!body.text) { this.qFormError = 'Escribe el texto de la pregunta'; return; }
+          if (body.options.length < 2 || body.options.length > 4) { this.qFormError = 'Entre 2 y 4 opciones'; return; }
+          if (body.options.some(o => !o)) { this.qFormError = 'Ninguna opción puede estar vacía (quita las que no uses)'; return; }
+          if (!Number.isInteger(body.correctIndex) || body.correctIndex >= body.options.length) { this.qFormError = 'Marca la opción correcta'; return; }
+          const res = await this.adminFetch(f.id ? `/api/admin/questions/${f.id}` : `/api/admin/batches/${f.batchId}/questions`, {
+            method: f.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+          });
+          if (!res) return;
+          if (!res.ok) { this.qFormError = (await res.json().catch(() => ({}))).error || 'Error al guardar'; return; }
+          this.cancelQuestion();
+          this.loadBatches();
+        },
+        async deleteQuestion(q) {
+          if (!confirm('¿Eliminar esta pregunta?')) return;
+          await this.batchRequest(`/api/admin/questions/${q.id}`, 'DELETE');
+          this.loadBatches();
         },
 
         // --- Merge duplicate players ---

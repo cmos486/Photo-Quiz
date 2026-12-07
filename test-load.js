@@ -1,22 +1,38 @@
 /**
  * Test de carga para Photo Quiz
- * Simula 30 jugadores conectándose, votando y midiendo latencia.
+ * Simula 30 jugadores conectándose, votando (fotos) / respondiendo (preguntas) y midiendo latencia.
  *
- * Uso: node test-load.js [url] [numPlayers]
+ * Uso: node test-load.js [url] [numPlayers] [mode]
  *   url: URL del servidor Socket.io (default: http://localhost:3001)
  *   numPlayers: número de jugadores simulados (default: 30)
+ *   mode: photos | mixed | questions. Si se indica junto con ADMIN_PASSWORD, el propio script
+ *         empieza la partida en ese modo (con todos los lotes; si no hay ninguno crea el lote
+ *         "test-load") y la juega entera (revelar/siguiente/terminar). SOLO contra una instancia
+ *         de pruebas: escribe datos.
+ *   Sin mode/ADMIN_PASSWORD: espera a que el admin empiece y responde a cada ronda (foto o
+ *   pregunta) que se juegue hasta que termine la partida.
+ *
+ *   ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 20 mixed
  */
 
 const { io } = require('socket.io-client');
 
 const SERVER_URL = process.argv[2] || 'http://localhost:3001';
 const NUM_PLAYERS = parseInt(process.argv[3]) || 30;
+const MODE = process.argv[4] || null;
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || null;
+const DRIVE = !!(MODE && ADMIN_PASSWORD);
+if (MODE && !['photos', 'mixed', 'questions'].includes(MODE)) { console.error('mode: photos | mixed | questions'); process.exit(1); }
 
 const stats = {
   connected: 0,
   connectErrors: 0,
   disconnects: 0,
   votesSent: 0,
+  answersSent: 0,
+  acksOk: 0,
+  acksFailed: 0,
+  roundsPlayed: 0,
   voteResultsReceived: 0,
   connectTimes: [],
   voteTimes: [],
@@ -26,6 +42,7 @@ const sockets = [];
 let authors = [];
 let gameState = 'lobby';
 let currentPhotoId = null;
+let current = null; // último state_update: { state, itemType, question, currentPhotoId, itemIndex, totalItems }
 
 function randomName() {
   const names = ['Ana', 'Bob', 'Carlos', 'Diana', 'Eva', 'Felix', 'Greta', 'Hugo', 'Irene', 'Juan',
@@ -84,6 +101,8 @@ function connectPlayer(index) {
     socket.on('state_update', (data) => {
       gameState = data.state;
       currentPhotoId = data.currentPhotoId;
+      current = data;
+      if (Array.isArray(data.authors)) authors = data.authors;
     });
 
     socket.on('vote_result', () => {
@@ -98,15 +117,56 @@ function connectPlayer(index) {
   });
 }
 
+// Respuesta a la ronda actual: voto de autor (foto) u opción (pregunta). Latencia = ida y vuelta del ack.
 function castVote(socket) {
-  if (authors.length === 0 || !currentPhotoId) return;
-
-  const randomAuthor = authors[Math.floor(Math.random() * authors.length)];
   const startTime = Date.now();
-
-  socket.emit('vote', { playerId: socket.playerId, authorId: randomAuthor.id });
+  const done = (err, res) => {
+    if (!err && res && res.ok) { stats.acksOk++; stats.voteTimes.push(Date.now() - startTime); } else stats.acksFailed++;
+  };
+  if (current && current.itemType === 'question' && current.question) {
+    const optionIndex = Math.floor(Math.random() * current.question.options.length);
+    socket.timeout(10000).emit('answer', { playerId: socket.playerId, optionIndex, questionId: current.question.id }, done);
+    stats.answersSent++;
+    return;
+  }
+  if (authors.length === 0 || !currentPhotoId) return;
+  const randomAuthor = authors[Math.floor(Math.random() * authors.length)];
+  socket.timeout(10000).emit('vote', { playerId: socket.playerId, authorId: randomAuthor.id, photoId: currentPhotoId }, done);
   stats.votesSent++;
-  stats.voteTimes.push(Date.now() - startTime);
+}
+
+const roundKey = () => current && (current.itemType === 'question' ? 'q' + (current.question && current.question.id) : 'p' + current.currentPhotoId);
+
+// --- Admin (solo con ADMIN_PASSWORD + mode) ---
+let adminToken = null;
+async function admin(method, url, body) {
+  const res = await fetch(SERVER_URL + url, {
+    method, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': adminToken || '' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${method} ${url}: ${data.error || res.status}`);
+  return data;
+}
+async function startGame() {
+  adminToken = (await admin('POST', '/api/admin/login', { password: ADMIN_PASSWORD })).token;
+  const st = await admin('GET', '/api/state');
+  if (st.session.state !== 'lobby') await admin('POST', '/api/game/reset');
+  let batchIds = [];
+  if (MODE !== 'photos') {
+    let { batches } = await admin('GET', '/api/admin/batches');
+    if (!batches.some(b => b.questionCount > 0)) {
+      const b = await admin('POST', '/api/admin/batches', { name: 'test-load' });
+      for (let i = 1; i <= 3; i++) {
+        await admin('POST', `/api/admin/batches/${b.id}/questions`, { text: `Pregunta de prueba ${i}`, options: ['A', 'B', 'C', 'D'], correctIndex: i % 4 });
+      }
+      console.log('  Creado lote "test-load" con 3 preguntas');
+      batches = (await admin('GET', '/api/admin/batches')).batches;
+    }
+    batchIds = batches.filter(b => b.questionCount > 0).map(b => b.id);
+  }
+  const r = await admin('POST', '/api/game/start', { mode: MODE, batchIds });
+  console.log(`  Partida empezada en modo ${r.mode}: ${r.totalItems} rondas`);
 }
 
 function avg(arr) {
@@ -152,44 +212,42 @@ async function run() {
   console.log(`  P95 tiempo de conexión: ${p95(stats.connectTimes)}ms`);
   console.log('');
 
-  // Phase 2: Wait for game to be in playing state, then vote
-  console.log('--- Fase 2: Votación ---');
-  if (gameState !== 'playing') {
+  // Phase 2: rounds (photo vote or question answer), until the game finishes
+  console.log('--- Fase 2: Rondas ---');
+  if (DRIVE) await startGame();
+  else if (gameState !== 'playing') {
     console.log('  Esperando a que el juego esté en estado "playing"...');
     console.log('  (Inicia el juego desde el panel Admin)');
-
-    await new Promise((resolve) => {
-      const check = setInterval(() => {
-        if (gameState === 'playing') {
-          clearInterval(check);
-          resolve();
-        }
-      }, 500);
-      // Timeout after 2 minutes
-      setTimeout(() => { clearInterval(check); resolve(); }, 120000);
-    });
   }
 
-  if (gameState === 'playing') {
-    console.log('  Juego en curso. Votando...');
-    await fetchAuthors(); // Refresh authors
-
-    const voteStart = Date.now();
+  const roundStart = Date.now();
+  let lastRound = null;
+  let idleSince = Date.now();
+  while (Date.now() - idleSince < 120000) { // sin rondas nuevas en 2 minutos: fin
+    await new Promise(r => setTimeout(r, 300));
+    if (gameState === 'finished') break;
+    if (gameState !== 'playing' || roundKey() === lastRound) continue;
+    lastRound = roundKey();
+    idleSince = Date.now();
+    stats.roundsPlayed++;
+    const type = current.itemType === 'question' ? 'pregunta' : 'foto';
+    console.log(`  Ronda ${current.itemIndex + 1}/${current.totalItems} (${type}): respondiendo...`);
     for (const socket of connectedSockets) {
       castVote(socket);
       await new Promise(r => setTimeout(r, 20)); // Small delay between votes
     }
-    const voteDuration = Date.now() - voteStart;
-
-    // Wait for results
-    await new Promise(r => setTimeout(r, 2000));
-
-    console.log(`  Votos enviados: ${stats.votesSent} en ${voteDuration}ms`);
-    console.log(`  Resultados recibidos: ${stats.voteResultsReceived}`);
-    console.log(`  Tiempo medio de emisión de voto: ${avg(stats.voteTimes)}ms`);
-  } else {
-    console.log('  Timeout esperando juego. Saltando fase de votación.');
+    await new Promise(r => setTimeout(r, 1000)); // acks
+    if (DRIVE) {
+      await admin('POST', '/api/game/reveal');
+      await new Promise(r => setTimeout(r, 1000)); // results
+      if (current.itemIndex + 1 >= current.totalItems) await admin('POST', '/api/game/finish');
+      else await admin('POST', '/api/game/next');
+    }
   }
+  if (stats.roundsPlayed === 0) console.log('  Timeout esperando juego. Saltando fase de votación.');
+  await new Promise(r => setTimeout(r, 1000));
+  console.log(`  Rondas jugadas: ${stats.roundsPlayed} en ${Date.now() - roundStart}ms`);
+  console.log(`  Latencia media de respuesta (ack): ${avg(stats.voteTimes)}ms, P95: ${p95(stats.voteTimes)}ms`);
 
   console.log('');
 
@@ -200,7 +258,9 @@ async function run() {
   console.log(`  Desconexiones:        ${stats.disconnects}`);
   console.log(`  Tiempo medio conexión: ${avg(stats.connectTimes)}ms`);
   console.log(`  P95 conexión:          ${p95(stats.connectTimes)}ms`);
-  console.log(`  Votos enviados:        ${stats.votesSent}`);
+  console.log(`  Votos enviados (foto): ${stats.votesSent}`);
+  console.log(`  Respuestas (pregunta): ${stats.answersSent}`);
+  console.log(`  Confirmadas / fallidas: ${stats.acksOk} / ${stats.acksFailed}`);
   console.log(`  Resultados recibidos:  ${stats.voteResultsReceived}`);
   console.log('');
 

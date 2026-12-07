@@ -16,7 +16,56 @@ administración. Pensada para 15–20 jugadores simultáneos en la misma WiFi.
 Revelar y pasar de foto lo hace el admin (**modo manual**, por defecto) o el servidor solo (**modo
 automático**, ver [Modo de avance](#modo-de-avance-manual-o-automático)).
 
-Puntuación: **+3 puntos por acierto**, 0 por fallo.
+Puntuación: **+3 puntos por acierto**, 0 por fallo (igual en fotos y en preguntas; todo suma en el mismo ranking).
+
+Además de las rondas de foto, la partida puede incluir **preguntas de opción múltiple** tipo Kahoot (ver
+[Modos de juego y preguntas](#modos-de-juego-y-preguntas)).
+
+## Modos de juego y preguntas
+
+El admin elige el modo en *Juego → Control del Juego* antes de empezar:
+
+| Modo | Rondas | Para empezar hace falta |
+|---|---|---|
+| 📷 **Solo fotos** (`photos`, por defecto) | Las fotos en orden aleatorio. Exactamente el comportamiento de siempre. | Al menos una foto |
+| 🔀 **Fotos + preguntas** (`mixed`) | Alterna foto, pregunta, foto, pregunta… empezando por foto. Lo que sobre (fotos o preguntas) va al final seguido. | Al menos una foto y un lote marcado con preguntas |
+| 🧠 **Solo preguntas** (`questions`) | Solo preguntas. No hacen falta autores ni fotos. | Un lote marcado con preguntas |
+
+- En los modos con preguntas se marcan los **lotes** a usar. Las preguntas van en el orden del lote y los
+  lotes en el orden en que se marcaron. Las fotos se barajan como siempre.
+- Bajo el selector se ve el resumen: «N fotos», «N fotos + M preguntas» o «M preguntas».
+- La secuencia de rondas se guarda en la BD al empezar (`session.mode`, `session.item_sequence`, y
+  `current_photo_index` pasa a ser el índice de la ronda): sobrevive a un reinicio del contenedor. Las preguntas
+  se guardan como copia, así que editar o borrar un lote durante la partida no la afecta.
+- `POST /api/game/start` acepta `{ mode, batchIds }`. Sin `mode` = `photos`.
+
+**Crear lotes** (*Admin → 🧠 Preguntas*): crea un lote con nombre y añade preguntas. Cada pregunta tiene un texto,
+entre 2 y 4 opciones y **una** correcta (el círculo junto a la opción). Se pueden renombrar y borrar lotes
+(borrar pide confirmación y elimina sus preguntas) y editar o borrar preguntas. Se validan en el navegador y en
+el servidor. API (requiere token de admin, como el resto del panel): `GET/POST /api/admin/batches`,
+`PUT/DELETE /api/admin/batches/:id`, `GET/POST /api/admin/batches/:id/questions`,
+`PUT/DELETE /api/admin/questions/:id`.
+
+**Los lotes se conservan**: no los borran *Resetear*, ni *Borrar datos* / *Borrar TODO*, ni la purga automática
+(solo se borran las respuestas de la partida). Ver también [Comandos de gestión](#comandos-de-gestión).
+
+**Una ronda de pregunta** sigue el mismo flujo que una foto (Revelar → Siguiente, manual o automático; sin
+temporizador):
+- **TV**: la pregunta en grande, las opciones en una rejilla 2×2 (letra y color por opción) y «X/Y respuestas».
+  No se ve qué ha votado cada uno hasta revelar. Al revelar se marca la correcta, se atenúan las demás y se
+  muestra cuántos eligieron cada opción.
+- **Móvil**: número de ronda, la pregunta y un botón grande por opción. Tras responder, «Respuesta registrada»
+  (no se puede cambiar). Al revelar, «Correcto +3» o «Incorrecto, era: …».
+- **Admin**: tipo y texto de la ronda actual, respuestas recibidas y los botones de siempre.
+- La respuesta correcta **nunca** llega a la TV ni a los móviles antes de revelar (ni por eventos ni por
+  `GET /api/state`).
+
+Socket.io: los eventos existentes no cambian de nombre. Sus payloads llevan `itemType` (`photo` | `question`).
+`state_update` incluye `mode`, `itemIndex`, `totalItems` y, en preguntas, `question { id, text, options }`
+(más `questionReveal { correctIndex, counts }` solo tras revelar). Nuevo evento del jugador:
+`answer { playerId, optionIndex, questionId? }`, con ack como `vote`. `revealed` / `vote_result` de una
+pregunta llevan `correctIndex`, `correctText` y (en `revealed`) el recuento por opción `counts`. Las respuestas
+se guardan en la tabla `question_votes`.
 
 ## Arquitectura
 
@@ -126,10 +175,11 @@ memoria (tras reiniciar el contenedor hay que volver a entrar).
 
 ### Panel admin
 
-- **Juego**: crear/borrar autores, subir varias fotos a la vez por autor (con progreso y aviso por cada foto
+- **Juego**: modo de juego (solo fotos / fotos + preguntas / solo preguntas) y lotes a usar, crear/borrar autores, subir varias fotos a la vez por autor (con progreso y aviso por cada foto
   que falle o pase del límite), jugadores conectados, **fusionar jugadores duplicados**, controles
   (Empezar · Revelar · Siguiente · Terminar · Resetear), **interruptor manual/automático** con cuenta atrás,
   y ranking. Durante una partida no se pueden borrar fotos ni autores (hay que resetear antes).
+- **Preguntas**: lotes de preguntas (crear, renombrar, borrar) y sus preguntas (añadir, editar, borrar).
 - **Estadísticas**: historial de partidas terminadas (se archiva al terminar o resetear una partida con
   votos; nunca se duplica).
 - **Ajustes**: URL pública del juego (QR), modo de avance y sus tiempos, temática visual, estado de la música
@@ -257,8 +307,13 @@ cp -a data data.bak-$(date +%F)
 ```
 
 Para empezar de cero usa el panel admin (**Ajustes → Borrar datos** o **Borrar TODO**), que borra fotos y
-datos de forma consistente. Como último recurso, con el contenedor parado:
+datos de forma consistente **y conserva los lotes de preguntas**. *Resetear* tampoco los toca.
+
+Como último recurso, con el contenedor parado:
 `docker compose down && rm -f data/quiz.db* && rm -f photos/* && docker compose up -d`.
+**Ojo: esto borra también los lotes de preguntas** (viven en `quiz.db`). Para conservarlos, usa el panel en lugar
+de borrar la BD, o haz antes la copia de seguridad (`cp -a data data.bak-$(date +%F)`) y restaura esa copia si
+los necesitas.
 
 ## Solución de problemas
 
@@ -279,3 +334,11 @@ datos de forma consistente. Como último recurso, con el contenedor parado:
 El repositorio incluye scripts de ensayo y carga para desarrollo (`rehearsal.js`, `rehearsal-browser.js`,
 `test-*.js` —entre ellos `test-identity-merge.js` y `test-auto-advance.js`—, `simulate.sh`, `test-load.js`), que se ejecutan con Node desde fuera del contenedor contra una
 instancia **de pruebas** (escriben datos). Ver la cabecera de cada script para su uso.
+
+`test-load.js` responde a las rondas de foto y de pregunta y funciona en los tres modos. Con `ADMIN_PASSWORD`
+y un modo, empieza y juega la partida entera él solo. Si no hay lotes, crea el lote `test-load`:
+
+```bash
+ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 photos     # o mixed / questions
+node test-load.js http://localhost:3001 30                               # espera a que el admin juegue
+```
