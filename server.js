@@ -178,6 +178,17 @@ addColumnIfMissing('session', 'default_question_points', `INTEGER DEFAULT ${POIN
 // when the game finished (an early finish while playing doesn't count the unrevealed round).
 addColumnIfMissing('session', 'podium_step', 'INTEGER DEFAULT 0');
 addColumnIfMissing('session', 'played_items', 'INTEGER DEFAULT 0');
+// Shareable gallery links: random token, 7-day expiry, revocable. The snapshot (photo, author, points and the
+// top 3) is taken when the link is created, so a later reset doesn't change it; the photo FILES are read live,
+// so once they are gone (Borrar datos, auto-purge, photo deleted) the gallery is no longer available.
+db.exec(`CREATE TABLE IF NOT EXISTS gallery_links (
+  token TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked INTEGER DEFAULT 0,
+  snapshot TEXT NOT NULL
+)`);
+const GALLERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const pointsDefaults = (session = stmts.getSession.get()) => ({
   photo: session.default_photo_points ?? POINTS.DEFAULT,
   question: session.default_question_points ?? POINTS.DEFAULT,
@@ -280,6 +291,7 @@ function purgeAllData(includeHistory = false) {
     db.prepare('DELETE FROM authors').run();
     db.prepare('DELETE FROM players').run();
     db.prepare('DELETE FROM player_aliases').run();
+    db.prepare('DELETE FROM gallery_links').run(); // their photos are gone
     db.prepare("UPDATE session SET state = ?, current_photo_index = 0, mode = 'photos', item_sequence = '', podium_step = 0, played_items = 0 WHERE id = 1").run('lobby');
     if (includeHistory) {
       db.prepare('DELETE FROM game_history_players').run();
@@ -1134,7 +1146,15 @@ function finalResult(playerId) {
   const groups = podiumGroups();
   const g = groups.find(gr => gr.players.some(p => p.id === playerId));
   if (!g) return null;
-  return { place: g.place, score: g.score, podium: g.place <= podiumTotal(groups) };
+  // Post-game summary (own data only): place, points, hits over the rounds played, best streak, split by type
+  const stats = playerStats(s);
+  const st = stats.byPlayer[playerId] || { correct: 0, maxStreak: 0, photoCorrect: 0, questionCorrect: 0 };
+  return {
+    place: g.place, score: g.score, podium: g.place <= podiumTotal(groups),
+    correct: st.correct, rounds: stats.rounds, maxStreak: st.maxStreak,
+    photoCorrect: st.photoCorrect, photoRounds: stats.photoRounds,
+    questionCorrect: st.questionCorrect, questionRounds: stats.questionRounds,
+  };
 }
 function sendFinalResult(target, playerId) {
   const r = finalResult(playerId);
@@ -1451,6 +1471,89 @@ app.delete('/api/admin/questions/:id', requireAdmin, (req, res) => {
   if (!stmts.getQuestion.get(req.params.id)) return res.status(404).json({ error: 'Pregunta no encontrada' });
   db.prepare('DELETE FROM questions WHERE id = ?').run(req.params.id);
   res.json({ ok: true });
+});
+
+// --- Shareable gallery (admin creates/revokes; anyone with the link can look) ---
+const galleryOut = (r) => ({ token: r.token, createdAt: r.created_at, expiresAt: r.expires_at });
+const activeGalleries = () => db.prepare('SELECT * FROM gallery_links WHERE revoked = 0 AND expires_at > ? ORDER BY created_at DESC').all(Date.now());
+
+app.get('/api/admin/gallery', requireAdmin, (req, res) => res.json({ links: activeGalleries().map(galleryOut) }));
+
+app.post('/api/admin/gallery', requireAdmin, (req, res) => {
+  const session = stmts.getSession.get();
+  if (session.state !== 'finished') return res.status(409).json({ error: 'La galería se crea al terminar la partida' });
+  const groups = podiumGroups();
+  if ((session.podium_step || 0) < podiumTotal(groups)) return res.status(409).json({ error: 'Revela el podio antes de crear la galería' });
+  const authors = new Map(stmts.getAuthors.all().map(a => [a.id, a.name]));
+  const photos = revealedRounds(session, getItems(session)).filter(it => it.type === 'photo')
+    .map(it => ({ id: it.photo.id, filename: it.photo.filename, author: authors.get(it.photo.author_id) || 'Desconocido', points: it.points }));
+  if (!photos.length) return res.status(409).json({ error: 'Esta partida no tiene fotos' });
+  const podium = groups.slice(0, podiumTotal(groups)).map(g => ({ place: g.place, score: g.score, names: g.players.map(p => p.name) }));
+  db.prepare('DELETE FROM gallery_links WHERE expires_at <= ?').run(Date.now()); // housekeeping
+  const token = crypto.randomBytes(24).toString('base64url'); // 192 random bits
+  const now = Date.now();
+  db.prepare('INSERT INTO gallery_links (token, created_at, expires_at, snapshot) VALUES (?, ?, ?, ?)')
+    .run(token, now, now + GALLERY_TTL_MS, JSON.stringify({ photos, podium }));
+  res.json({ ok: true, ...galleryOut({ token, created_at: now, expires_at: now + GALLERY_TTL_MS }) });
+});
+
+app.delete('/api/admin/gallery/:token', requireAdmin, (req, res) => {
+  const r = db.prepare('UPDATE gallery_links SET revoked = 1 WHERE token = ? AND revoked = 0').run(String(req.params.token));
+  if (!r.changes) return res.status(404).json({ error: 'Enlace no encontrado' });
+  res.json({ ok: true });
+});
+
+const escHtml = (v) => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+function galleryPage(title, body) {
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>${escHtml(title)}</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0f0d1a; color: #f4f2ff; }
+  main { max-width: 1100px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { text-align: center; font-size: 2.2rem; margin: 0 0 6px; }
+  .sub { text-align: center; color: #a9a3c7; margin: 0 0 28px; }
+  .podium { display: flex; justify-content: center; align-items: flex-end; gap: 12px; margin: 0 auto 40px; max-width: 640px; }
+  .step { flex: 1; text-align: center; }
+  .step .names { font-weight: 700; font-size: 1.05rem; word-break: break-word; }
+  .step .pts { color: #f7c948; font-weight: 700; margin-bottom: 6px; }
+  .block { border-radius: 14px 14px 0 0; font-size: 2rem; padding-top: 10px; }
+  .p1 .block { height: 150px; background: linear-gradient(#f7c948, #c9952b); }
+  .p2 .block { height: 110px; background: linear-gradient(#d9dee5, #9aa4b1); }
+  .p3 .block { height: 80px; background: linear-gradient(#e0a06a, #a8652e); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+  figure { margin: 0; background: #1c1930; border-radius: 14px; overflow: hidden; }
+  figure img { width: 100%; height: 230px; object-fit: cover; display: block; background: #000; }
+  figcaption { padding: 10px 12px; display: flex; justify-content: space-between; gap: 8px; }
+  figcaption b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  figcaption span { color: #f7c948; white-space: nowrap; }
+  .na { text-align: center; padding: 120px 20px; font-size: 1.5rem; color: #a9a3c7; }
+</style></head><body><main>${body}</main></body></html>`;
+}
+// Same answer for an unknown, revoked or expired token and for a gallery whose photos are gone (no hints)
+function galleryUnavailable(res) {
+  res.status(404).send(galleryPage('Galería no disponible', '<p class="na">Galería no disponible</p>'));
+}
+app.get('/galeria/:token', rateLimitMiddleware('gallery', 60, 60000), (req, res) => {
+  res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  const token = String(req.params.token);
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return galleryUnavailable(res);
+  const row = db.prepare('SELECT * FROM gallery_links WHERE token = ?').get(token);
+  if (!row || row.revoked || row.expires_at <= Date.now()) return galleryUnavailable(res);
+  let snap;
+  try { snap = JSON.parse(row.snapshot); } catch { return galleryUnavailable(res); }
+  const photosDir = path.join(__dirname, 'photos');
+  const photos = (snap.photos || []).filter(p => {
+    const live = stmts.getPhotoById.get(p.id);
+    return live && live.filename === p.filename && fs.existsSync(path.join(photosDir, path.basename(p.filename)));
+  });
+  if (!photos.length) return galleryUnavailable(res);
+  const medal = ['', '🥇', '🥈', '🥉'];
+  const podium = [2, 1, 3].map(place => (snap.podium || []).find(g => g.place === place)).filter(Boolean)
+    .map(g => `<div class="step p${g.place}"><div class="names">${g.names.map(escHtml).join('<br>')}</div><div class="pts">${g.score} pts</div><div class="block">${medal[g.place]}</div></div>`).join('');
+  const grid = photos.map(p => `<figure><img src="/photos/${encodeURIComponent(path.basename(p.filename))}" alt="Foto de ${escHtml(p.author)}" loading="lazy">
+<figcaption><b>📸 ${escHtml(p.author)}</b><span>${p.points} ${p.points === 1 ? 'punto' : 'puntos'}</span></figcaption></figure>`).join('');
+  res.send(galleryPage('Galería · Photo Quiz', `<h1>📷 Photo Quiz</h1><p class="sub">Las fotos de la partida y quién hizo cada una</p>
+<section class="podium">${podium}</section><section class="grid">${grid}</section>`));
 });
 
 app.get('*', (req, res) => {

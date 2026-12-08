@@ -777,6 +777,27 @@
           </div>
         </div>
 
+        <!-- Galería compartible (tras terminar y revelar el podio) -->
+        <div class="bg-white rounded-xl shadow p-4 mt-4" x-show="(gameState === 'finished' && podium && podium.done) || galleryLinks.length" data-testid="gallery-card">
+          <h2 class="font-bold text-gray-700 mb-1">📸 Galería compartible</h2>
+          <p class="text-xs text-gray-500 mb-3">Página de solo lectura con las fotos de la partida, su autor, sus puntos y el podio (sin preguntas ni lista de jugadores). El enlace caduca a los 7 días y se puede revocar. Deja de funcionar si se borran las fotos («Borrar datos» o purga automática).</p>
+          <button @click="createGallery()" x-show="gameState === 'finished' && podium && podium.done" data-testid="gallery-create"
+                  class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-indigo-700">🔗 Crear enlace de galería</button>
+          <p x-show="galleryMsg" class="text-sm text-gray-600 mt-2" x-text="galleryMsg"></p>
+          <div class="space-y-3 mt-3">
+            <template x-for="l in galleryLinks" :key="l.token">
+              <div class="border rounded-lg p-3 text-sm" data-testid="gallery-link">
+                <div class="flex gap-2">
+                  <input type="text" readonly :value="galleryUrl(l)" class="flex-1 border rounded px-2 py-1 text-xs bg-gray-50" @focus="$event.target.select()" data-testid="gallery-url">
+                  <button @click="copyGallery(l, $event.target)" class="px-3 py-1 rounded bg-gray-200 hover:bg-gray-300" data-testid="gallery-copy">Copiar</button>
+                  <button @click="revokeGallery(l)" class="px-3 py-1 rounded text-red-600 hover:bg-red-50" data-testid="gallery-revoke">Revocar</button>
+                </div>
+                <p class="text-xs text-gray-500 mt-1" x-text="'Caduca el ' + new Date(l.expiresAt).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })"></p>
+              </div>
+            </template>
+          </div>
+        </div>
+
       </div>
 
       <!-- ===== TAB: PREGUNTAS ===== -->
@@ -1303,6 +1324,20 @@
           </div>
           <div x-show="gameState === 'finished' && !(podium && podium.total > 0 && !podium.done)" class="py-8 sm:py-12">
             <p x-show="myPlace" class="pq-place-pop text-center text-3xl sm:text-4xl font-extrabold text-amber-600 mb-4" data-testid="player-final-place" x-text="'Has quedado ' + myPlace + 'º ' + (['', '🥇', '🥈', '🥉'][myPlace] || '')"></p>
+            <!-- Resumen post-partida (solo datos propios; llega al revelarse el 1º) -->
+            <template x-if="finalResult && finalResult.rounds !== undefined">
+              <div class="bg-white rounded-2xl shadow border border-gray-100 p-4 sm:p-5 mb-6 pq-card" data-testid="player-summary">
+                <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-3">Tu partida</p>
+                <div class="grid grid-cols-2 gap-3 text-center">
+                  <div><p class="text-3xl font-extrabold text-gray-800" x-text="finalResult.place + 'º'"></p><p class="text-xs text-gray-500">Posición</p></div>
+                  <div><p class="text-3xl font-extrabold text-amber-600" x-text="finalResult.score"></p><p class="text-xs text-gray-500">Puntos</p></div>
+                  <div><p class="text-2xl font-bold text-gray-800" data-testid="summary-correct" x-text="finalResult.correct + ' / ' + finalResult.rounds"></p><p class="text-xs text-gray-500">Aciertos</p></div>
+                  <div><p class="text-2xl font-bold text-orange-500" data-testid="summary-streak" x-text="'🔥 ' + finalResult.maxStreak"></p><p class="text-xs text-gray-500">Racha máxima</p></div>
+                  <div x-show="finalResult.photoRounds > 0"><p class="text-xl font-bold text-gray-800" x-text="'📷 ' + finalResult.photoCorrect + ' / ' + finalResult.photoRounds"></p><p class="text-xs text-gray-500">En fotos</p></div>
+                  <div x-show="finalResult.questionRounds > 0"><p class="text-xl font-bold text-gray-800" x-text="'🧠 ' + finalResult.questionCorrect + ' / ' + finalResult.questionRounds"></p><p class="text-xs text-gray-500">En preguntas</p></div>
+                </div>
+              </div>
+            </template>
             <h2 class="text-2xl sm:text-3xl font-bold text-center mb-6">🏆 Resultados Finales</h2>
             <div class="space-y-2 sm:space-y-3">
               <template x-for="(p, i) in ranking" :key="p.id">
@@ -2019,6 +2054,7 @@
                 if (d) this.autoPurgeDays = d.autoPurgeDays || 0;
               }).catch(() => {});
               this.loadBatches();
+              this.loadGalleries();
               this.adminFetch('/api/admin/history').then(r => r && r.json()).then(d => {
                 if (d) this.gameHistory = d.games || [];
               }).catch(() => {});
@@ -2330,6 +2366,41 @@
           if (!confirm('¿Eliminar esta pregunta?')) return;
           await this.batchRequest(`/api/admin/questions/${q.id}`, 'DELETE');
           this.loadBatches();
+        },
+
+        // --- Galería compartible ---
+        galleryLinks: [],
+        galleryMsg: '',
+        galleryUrl(l) { return window.location.origin + '/galeria/' + l.token; },
+        async loadGalleries() {
+          const res = await this.adminFetch('/api/admin/gallery');
+          if (res && res.ok) this.galleryLinks = (await res.json()).links || [];
+        },
+        async createGallery() {
+          this.galleryMsg = '';
+          const res = await this.adminFetch('/api/admin/gallery', { method: 'POST' });
+          if (!res) return;
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) { this.galleryMsg = d.error || 'Error'; return; }
+          this.galleryMsg = '✓ Enlace creado';
+          this.loadGalleries();
+        },
+        async revokeGallery(l) {
+          if (!confirm('¿Revocar este enlace? Quien lo tenga verá «Galería no disponible».')) return;
+          const res = await this.adminFetch('/api/admin/gallery/' + encodeURIComponent(l.token), { method: 'DELETE' });
+          if (!res) return;
+          this.galleryMsg = res.ok ? '✓ Enlace revocado' : 'Error al revocar';
+          this.loadGalleries();
+        },
+        async copyGallery(l, btn) {
+          const url = this.galleryUrl(l);
+          let ok = false;
+          try { await navigator.clipboard.writeText(url); ok = true; } catch {
+            // Sin permiso de portapapeles (http, navegador antiguo): selección + execCommand
+            const input = btn.parentElement.querySelector('input');
+            if (input) { input.select(); try { ok = document.execCommand('copy'); } catch {} }
+          }
+          this.galleryMsg = ok ? '✓ Enlace copiado' : 'Selecciona el enlace y cópialo a mano';
         },
 
         // --- Merge duplicate players ---
