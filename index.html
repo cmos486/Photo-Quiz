@@ -643,23 +643,23 @@
                     class="bg-green-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed">
               ▶ Empezar Juego
             </button>
-            <button @click="gameAction('reveal')" x-show="gameState === 'playing'"
-                    class="bg-amber-500 text-white px-6 py-2 rounded-lg font-medium hover:bg-amber-600">
+            <button @click="gameAction('reveal')" x-show="gameState === 'playing'" :disabled="roundActionLock"
+                    class="bg-amber-500 text-white px-6 py-2 rounded-lg font-medium hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed">
               <span x-text="itemType === 'question' ? '👁 Revelar Respuesta' : '👁 Revelar Autor'"></span>
             </button>
-            <button @click="gameAction('next')" x-show="gameState === 'revealed' && currentPhotoIndex < totalPhotos - 1"
-                    class="bg-indigo-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-indigo-700">
+            <button @click="gameAction('next')" x-show="gameState === 'revealed' && currentPhotoIndex < totalPhotos - 1" :disabled="roundActionLock"
+                    class="bg-indigo-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed">
               <span x-text="mode === 'photos' ? '⏭ Siguiente Foto' : '⏭ Siguiente'"></span>
             </button>
-            <button @click="gameAction('finish')" x-show="gameState === 'revealed' && currentPhotoIndex >= totalPhotos - 1"
+            <button @click="gameAction('finish')" x-show="gameState === 'revealed' && currentPhotoIndex >= totalPhotos - 1" :disabled="roundActionLock"
                     class="bg-blue-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-700">
               🏁 Terminar Juego
             </button>
-            <button @click="gameAction('finish')" x-show="gameState === 'playing' || gameState === 'revealed'"
+            <button @click="gameAction('finish')" x-show="gameState === 'playing' || gameState === 'revealed'" :disabled="roundActionLock"
                     class="bg-gray-500 text-white px-4 py-2 rounded-lg text-sm hover:bg-gray-600">
               Terminar Anticipado
             </button>
-            <button @click="if(confirm('¿Resetear el juego? Se perderán puntuaciones y votos.')) gameAction('reset')"
+            <button @click="if(confirm('¿Resetear el juego? Se perderán puntuaciones y votos.')) gameAction('reset')" :disabled="roundActionLock"
                     x-show="gameState !== 'lobby'"
                     class="bg-red-500 text-white px-4 py-2 rounded-lg text-sm hover:bg-red-600">
               🔄 Resetear
@@ -1407,6 +1407,7 @@
         connected: false,
         totalPlayers: 0,
         uploadStatus: '',
+        roundActionLock: false, // briefly disables the round buttons so a double click can't hit the next one
         maxUploadMB: 5, // fallback; real value comes from the server (/api/state -> MAX_UPLOAD_MB)
 
         // Temática (cosmética) y música de la TV
@@ -1870,6 +1871,9 @@
         },
 
         async gameAction(action) {
+          if (this.roundActionLock) return;
+          this.roundActionLock = true;
+          setTimeout(() => { this.roundActionLock = false; }, 800);
           try {
             const res = await this.adminFetch(`/api/game/${action}`, { method: 'POST' });
             if (!res) return;
