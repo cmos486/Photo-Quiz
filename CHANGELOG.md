@@ -1,5 +1,25 @@
 # Changelog — rama review-evento
 
+## Podio, sonido, reacciones, racha, resumen y galería
+
+- **Podio final paso a paso**: al terminar, la TV muestra un podio con «?»; el admin revela 3º, 2º y 1º
+  (redoble, el escalón sube, confeti en el 1º) y después el ranking completo. Empates en el mismo escalón;
+  menos escalones si hay menos de 3 puntuaciones distintas. Paso persistido (`session.podium_step`); en
+  automático avanza solo. **Sin spoilers**: desde la última revelación hasta el 1º nadie recibe puntuaciones
+  (sockets ni `/api/state`, tampoco el admin), `game_finished` ya no lleva el ranking y cada paso emite solo su
+  escalón. La partida se archiva al revelar el 1º (antes, al terminar).
+- **Efectos de sonido** en la TV con Web Audio (sin ficheros): ronda, revelación, ranking, redoble, fanfarria y
+  tic-tac en automático; cascabeles con Navidad; la música baja mientras suenan. Interruptor y volumen propio.
+- **Reacciones**: 5 emojis del móvil a la TV al revelar y en el podio; validadas y limitadas en el servidor
+  (1 cada 1,5 s por jugador, 10/s en total), no se guardan. Interruptor en Ajustes.
+- **Racha** «🔥 N» (desde 2) junto al nombre, calculada desde las respuestas guardadas; animación al llegar a 3.
+- **Resumen post-partida** en el móvil al salir el 1º: puesto, puntos, aciertos, racha máxima, fotos/preguntas.
+- **Galería compartible**: enlace de 7 días, revocable, con las fotos, su autor, sus puntos y el podio; noindex.
+- **Ayuda**: rondas de pregunta en el flujo y en automático, la fusión mueve también respuestas de preguntas,
+  ventana del modo rápido de 5 a 120 s, y un apartado sobre todo lo anterior.
+- Pruebas: `test-fun.js` y `test-fun-browser.js`; `test-load.js`, `rehearsal.js` y `test-auto-advance.js`
+  revelan el podio antes de comprobar puntuaciones e historial.
+
 ## Temas v2 (Halloween y Navidad)
 
 - Cada tema cambia colores, fondos y títulos en **TV, móvil y admin**, no solo los iconos. `none` no cambia.

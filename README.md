@@ -10,8 +10,10 @@ administración. Pensada para 15–20 jugadores simultáneos en la misma WiFi.
 2. Los **jugadores** entran escaneando el QR de la pantalla TV (o abriendo la URL) y eligen un nombre.
 3. El admin **empieza** el juego: las fotos se barajan y se muestran una a una en la TV.
 4. Cada jugador **vota** en su móvil quién cree que hizo la foto.
-5. Se **revela** el autor: la TV muestra el nombre y el ranking; cada móvil ve si acertó.
-6. **Siguiente** foto, hasta acabar → ranking final. La partida se guarda en el historial.
+5. Se **revela** el autor: la TV muestra el nombre y el ranking; cada móvil ve si acertó. En la **última
+   ronda** el ranking ya no se muestra: lo revela el podio.
+6. **Siguiente** foto, hasta acabar → **podio paso a paso** (3º, 2º, 1º) → ranking completo. La partida se
+   guarda en el historial al revelarse el 1º (ver [Podio y diversión](#podio-y-diversión)).
 
 Revelar y pasar de foto lo hace el admin (**modo manual**, por defecto) o el servidor solo (**modo
 automático**, ver [Modo de avance](#modo-de-avance-manual-o-automático)).
@@ -258,9 +260,11 @@ memoria (tras reiniciar el contenedor hay que volver a entrar).
   (Empezar · Revelar · Siguiente · Terminar · Resetear), **interruptor manual/automático** con cuenta atrás,
   y ranking. Durante una partida no se pueden borrar fotos ni autores (hay que resetear antes).
 - **Preguntas**: lotes de preguntas (crear, renombrar, borrar) y sus preguntas (añadir, editar, borrar).
-- **Estadísticas**: historial de partidas terminadas (se archiva al terminar o resetear una partida con
-  votos; nunca se duplica).
-- **Ajustes**: URL pública del juego (QR), modo de avance y sus tiempos, temática visual, estado de la música
+  Al terminar: **Revelar siguiente puesto** / **Ver ranking completo** (podio) y **📸 Galería compartible**.
+- **Estadísticas**: historial de partidas terminadas (se archiva al revelar el 1º del podio, o al resetear o
+  borrar datos una partida con votos; nunca se duplica).
+- **Ajustes**: URL pública del juego (QR), modo de avance y sus tiempos, **Diversión** (reacciones, efectos de
+  sonido y su volumen), temática visual, estado de la música
   de la TV, purga automática (desactivada por defecto) y borrado manual (datos de juego, o todo incluido el
   historial).
 - **Ayuda**: guía breve para llevar el evento (flujo, duplicados y cómo fusionarlos, modos de avance,
@@ -274,6 +278,9 @@ memoria (tras reiniciar el contenedor hay que volver a entrar).
 | Modo de avance | manual / automático | manual | También se cambia en caliente desde *Juego*. |
 | Pausa tras revelar | 1–10 s | 3 s | Solo modo automático: tiempo entre revelar y pasar de foto. |
 | Tiempo máximo por foto | 10–600 s | 60 s | Solo modo automático: red de seguridad; revela aunque falten votos. |
+| Reacciones | sí / no | sí | Emojis de los móviles a la TV. En caliente. |
+| Efectos de sonido | sí / no | sí | Solo en la TV. En caliente. |
+| Volumen de los efectos | 0–100 % | 60 % | Independiente del de la música (que se ajusta en la TV). |
 | Temática visual | ninguna / halloween / navidad | ninguna | Cosmética, en TV y móviles al instante. |
 | Purga automática | días | desactivada | Nunca borra con una partida en curso. |
 
@@ -305,14 +312,16 @@ memoria (tras reiniciar el contenedor hay que volver a entrar).
   - Revela en cuanto han votado **todos los jugadores conectados** (la misma noción que el contador de la
     TV). Si un jugador se desconecta y con eso ya votaron todos los demás, revela; se esperan 1,5 s para que
     una recarga no cuente como irse.
-  - Tras la **pausa** pasa a la siguiente foto; tras la última, al ranking final.
+  - Tras la **pausa** pasa a la siguiente ronda (foto o pregunta); tras la última, al podio, que revela un
+    puesto cada pausa (3º, 2º y 1º). El paso al ranking completo es manual.
   - **Anti-bloqueo**: si no votan todos, al cumplirse el **tiempo máximo por foto** revela igualmente. Sin
     nadie conectado no revela por votos; espera a ese tiempo máximo.
   - **El admin siempre puede intervenir**: Revelar, Siguiente y Terminar se adelantan a la cuenta atrás, y el
     automático continúa desde ahí sin duplicar nada.
   - Hay un único temporizador pendiente, ligado a la foto y fase. Lo cancelan las acciones manuales, el cambio
     de modo, terminar, resetear y borrar. Tras reiniciar el servidor, el modo automático se reanuda.
-- La TV muestra «Siguiente foto en N s» / «Ranking final en N s»; el admin ve también el tiempo máximo.
+- La TV muestra «Siguiente foto en N s» / «Podio en N s» / «Siguiente puesto en N s»; el admin ve también el
+  tiempo máximo.
   El estado (`state_update`, `/api/state`) incluye `autoMode`, `autoDelay`, `autoTimeout` y `autoPending`.
 
 ### Ayuda para los jugadores
@@ -323,6 +332,92 @@ memoria (tras reiniciar el contenedor hay que volver a entrar).
   a los botones de voto.
 - En la espera y durante la partida, bajo «Jugando como», un recordatorio: «No cierres esta página ni cambies
   de app para no perder tu sitio». Al volver de otra app tras más de 1 s, aviso efímero «¡De nuevo aquí!».
+
+## Podio y diversión
+
+Regla común: **nada de esto adelanta respuestas, autores ni el ranking final**, ni por sockets ni por
+`GET /api/state`.
+
+### Podio final paso a paso
+
+- Desde la **revelación de la última ronda** hasta que sale el 1º, el servidor no envía puntuaciones a nadie:
+  `players_update` y `/api/state` (también con token de admin) llevan los jugadores **sin `score`**, ordenados
+  por nombre, y `scoresHidden: true`; el evento `revealed` de esa ronda va con `ranking: null`. Cada jugador
+  sigue recibiendo su propio resultado de la ronda (`vote_result`). El historial tampoco se escribe hasta
+  entonces (lo vería el admin en *Estadísticas*).
+- Al terminar (`POST /api/game/finish`), `game_finished` va **sin ranking** y la TV muestra un podio con «?».
+- `POST /api/game/podium` avanza un paso: emite `podium_drumroll { step, total, place }` (sin jugadores) y a
+  los 1,5 s guarda el paso y emite `podium_step { step, total, place, group }` con **solo** ese escalón. Un
+  clic durante el redoble se ignora (además del bloqueo de 800 ms del botón). Tras el 1º, otro paso muestra
+  el ranking completo; después, 400.
+- Escalones = las 3 puntuaciones más altas **distintas**: los empatados comparten escalón y se revelan
+  juntos; con menos de 3 puntuaciones distintas hay menos escalones. Los puestos son «densos» (1º, 2º, 3º
+  por escalón), también en el resumen del móvil y en las medallas del ranking final.
+- Persistido en `session.podium_step` (0 = nada revelado; `total + 1` = ranking completo) y
+  `session.played_items` (rondas jugadas). El estado (`state_update`, `/api/state`) incluye
+  `podium { step, total, revealed, done, ranking, pending }`, con `revealed` = solo los escalones ya
+  revelados: TV, admin y móviles que recargan retoman el mismo paso. Si el servidor se reinicia durante un
+  redoble, ese paso no cuenta y se vuelve a pulsar.
+- Móvil: «Has quedado Nº» al revelarse su escalón; a todos, al salir el 1º, `final_result` (solo a sus
+  propios sockets, y al reconectar) con su **resumen**.
+- Automático: un puesto cada *pausa* (3º → 2º → 1º); el admin puede adelantarlos. El ranking completo es manual.
+
+### Resumen post-partida
+
+Al revelarse el 1º, cada móvil muestra su puesto, puntos, aciertos sobre las rondas jugadas, racha máxima y
+aciertos en fotos y en preguntas por separado (`final_result`). Solo datos propios.
+
+### Racha
+
+Aciertos consecutivos en rondas de foto y de pregunta; un fallo o no responder la corta. Se **calcula en el
+servidor desde las respuestas guardadas** de las rondas ya reveladas (no hay contador aparte): aguanta
+reconexiones, recargas y fusiones (las respuestas movidas cuentan para el destino) y solo cambia al revelar.
+Se envía como `streaks { playerId: n }` (n ≥ 2) y se pinta «🔥 N» junto al nombre en los rankings de la TV y del
+móvil; el móvil anima la llegada a 3. No da puntos.
+
+### Reacciones
+
+- En el móvil, barra con 😂 😮 😍 👏 🎄, visible solo con la ronda revelada y durante el podio y el ranking
+  (`state` `revealed` o `finished`); oculta mientras se vota o se responde.
+- Socket `reaction { emoji }`: el servidor exige jugador unido, emoji de la lista, fase permitida y Reacciones
+  activadas, y limita a **1 cada 1,5 s por jugador** y **10 por segundo** en total. Lo demás se descarta sin
+  respuesta. No se guarda nada. Solo la TV (sala `tv`, `tv_join`) recibe `reaction { emoji, name }`.
+- La TV hace subir el emoji por los **bordes laterales** con el nombre pequeño (texto, nunca HTML) y lo
+  desvanece en ~3 s.
+
+### Efectos de sonido (TV)
+
+- Sintetizados con **Web Audio** en `index.html` (`PQSfx`), sin ficheros: inicio de ronda, revelación,
+  reordenación del ranking, redoble antes de cada paso del podio y fanfarria en el 1º. Tic-tac en los últimos
+  5 s **solo en automático** (el único modo con límite de tiempo real). Con Navidad, cascabeles en la
+  revelación y la fanfarria.
+- La música de la temática baja de volumen mientras suena un efecto y luego vuelve.
+- Solo suenan en la TV; móviles y admin nunca crean audio. El clic del botón de música (o cualquier clic o
+  tecla en la TV) desbloquea el audio; si el navegador lo bloquea, no suena y no falla nada.
+
+### Ajustes de diversión
+
+`POST /api/admin/fx { reactions?: boolean, sfx?: boolean, sfxVolume?: 0..100 }` (400 si no son válidos). Se
+aplican en caliente: el estado lleva `reactions { enabled, open, emojis }` y `sfx { enabled, volume }`.
+
+### Galería compartible
+
+- Tras el podio, *Juego → 📸 Galería compartible → Crear enlace de galería* (`POST /api/admin/gallery`; 409 si
+  la partida no ha terminado, si falta revelar el podio o si no tiene fotos). Token aleatorio de 192 bits,
+  caduca a los **7 días**; se puede **revocar** (`DELETE /api/admin/gallery/:token`). El panel lista los
+  enlaces activos (`GET /api/admin/gallery`) con botón *Copiar* y su caducidad.
+- `/galeria/<token>`: página de solo lectura con las fotos jugadas en la partida, su autor, sus puntos y el
+  podio (top 3, empates incluidos). Sin preguntas ni respuestas ni lista completa de jugadores; `noindex`
+  (cabecera `X-Robots-Tag` y meta), `no-referrer`, `no-store`.
+- Token inventado, mal formado, revocado o caducado, o galería cuyas fotos ya no existen: el mismo 404
+  «Galería no disponible».
+- Al crear el enlace se guarda una instantánea (foto, autor, puntos, podio) en `gallery_links`; las **fotos se
+  leen en vivo** de `photos/`. Qué pasa con `photos/` en cada flujo:
+  - **Resetear**: no toca `photos/` ni la tabla `photos`. La galería sigue funcionando (con la instantánea).
+  - **Borrar datos** / **Borrar TODO** y **purga automática** (`purgeAllData`): borran todos los ficheros de
+    `photos/` y las filas de `photos`, y además los enlaces de galería: «Galería no disponible».
+  - **Borrar una foto o un autor** (solo en lobby): borra sus ficheros; la galería deja de mostrarlas y, si no
+    queda ninguna, «Galería no disponible».
 
 ## Temática visual y música de la TV
 
@@ -427,10 +522,13 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `test-identity-merge.js` | Identidad persistente y fusión de jugadores (Playwright, BD aislada) | ver cabecera |
 | `test-points-defaults.js` | Puntos por defecto, «Aplicar a todas», 400/409 y que sobreviven a reset y Borrar datos (solo local) | `ADMIN_PASSWORD=xxx node test-points-defaults.js http://localhost:3001` |
 | `test-upload-limit.js` | Límite `MAX_UPLOAD_MB` y 413 (solo local) | `ADMIN_PASSWORD=xxx node test-upload-limit.js http://localhost:3001` |
+| `test-fun.js` | Podio sin fugas (empates, < 3 jugadores, reconexiones, doble clic), racha (con fusión), resumen, reacciones (fase, lista, límites) y galería (válida, revocada, caducada, inventada, sin fotos). Sockets/API, servidor vacío, BD aislada | `ADMIN_PASSWORD=xxx DB=./data/quiz.db node test-fun.js http://localhost:3001` |
+| `test-fun-browser.js` | Lo mismo en Chrome (Playwright) con capturas: podio en TV/admin/móvil, reacciones, racha, resumen, galería, interruptores en caliente y Web Audio; cero errores de JS | `ADMIN_PASSWORD=xxx node test-fun-browser.js http://localhost:3001 [--shots DIR]` |
 | `simulate.sh` + `sim-players.js` | 20 autores, 20 fotos, 20 jugadores, partida entera | `BASE=http://localhost:3001 ADMIN_PASSWORD=xxx ./simulate.sh` |
 
 `test-load.js` funciona en los tres modos. Con `ADMIN_PASSWORD` y un modo, empieza y juega la partida entera él
-solo y comprueba los puntos de cada respuesta y la puntuación final de cada jugador. Si no hay lotes, crea el
+solo, revela el podio (comprobando que `/api/state` no publica puntuaciones antes del 1º) y comprueba los puntos
+de cada respuesta y la puntuación final de cada jugador. Si no hay lotes, crea el
 lote `test-load`. Con `points` pone puntos distintos a cada ronda (y comprueba los 400 y que editar durante la
 partida no la cambia; al final los restaura); con `speed[=N]` juega en modo rápido y comprueba que cada acierto
 vale entre base/2 y base, que uno más tardío nunca vale más y que los fallos dan 0:
