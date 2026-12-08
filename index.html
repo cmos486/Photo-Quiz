@@ -276,13 +276,13 @@
 
       <!-- TV: música de fondo (solo TV; nunca en el móvil). Arranca en pausa: el navegador exige un clic. -->
       <div class="fixed top-4 left-4 z-50 flex items-center gap-3 bg-black/70 text-white text-base px-4 py-2 rounded-full opacity-70 hover:opacity-100 transition">
-        <button @click="toggleMusic()" :disabled="!musicUrl"
+        <button @click="toggleMusic()" :disabled="!musicUrl" data-music-toggle data-testid="music-toggle"
                 class="font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
                 :title="musicUrl ? '' : 'No hay pista de música en el servidor'"
-                x-text="!musicUrl ? '🎵 Sin música' : (musicPlaying ? '⏸ Pausa' : '🔈 Activar música')"></button>
+                x-text="!musicUrl ? '🎵 Sin música' : (musicMuted ? '🔇 Activar música' : '🔊 Silenciar música')"></button>
         <input type="range" min="0" max="1" step="0.05" x-model.number="musicVolume" @input="setMusicVolume()"
                x-show="musicUrl" class="w-28 accent-amber-500" aria-label="Volumen">
-        <audio x-ref="music" loop preload="none" @error="musicPlaying = false" @pause="musicPlaying = false" @play="musicPlaying = true; musicBlocked = false"></audio>
+        <audio x-ref="music" loop preload="none" @error="musicPlaying = false; musicError = true" @pause="musicPlaying = false" @playing="musicPlaying = true; musicBlocked = false"></audio>
       </div>
 
       <!-- TV: aviso de sonido bloqueado (arriba a la derecha: en el lobby, en la esquina; en las rondas, a la izquierda del contador «Foto/Ronda N / M»; nunca sobre el título, la foto ni la pregunta; desaparece al desbloquear) -->
@@ -1024,7 +1024,7 @@
           <h2 class="font-bold text-gray-800 mb-2">🎃 Temáticas y música</h2>
           <ul class="list-disc pl-5 space-y-1">
             <li>La temática (Ninguna, Halloween, Navidad) decora TV y móviles al instante; no cambia el juego.</li>
-            <li>La música suena <b>solo en la TV</b>, nunca en los móviles. El navegador no deja reproducir audio sin un clic: pulsa el botón de música de la TV una vez al empezar (luego pausa y volumen ahí mismo).</li>
+            <li>La música suena <b>solo en la TV</b>, nunca en los móviles. Está <b>activada por defecto</b>: si el navegador no deja sonar sin un gesto, <b>un clic en cualquier parte de la TV</b> arranca a la vez la música y los efectos. El botón de música de la TV solo la silencia o la reactiva (lo recuerda ese navegador); el volumen, ahí mismo.</li>
             <li>Mientras el audio esté bloqueado, la TV muestra arriba a la derecha <b>🔇 Sonido bloqueado: haz clic en la pantalla</b>; desaparece solo al desbloquearse (no sale si los efectos están desactivados y no hay música). Para no tener que hacer clic, permite la reproducción automática en el navegador de la TV: en <b>Firefox</b>, icono del candado → <i>Permisos</i> → <i>Reproducción automática</i> → <i>Permitir audio y vídeo</i> para el sitio; en <b>Chrome</b>, ábrelo con <code>--autoplay-policy=no-user-gesture-required</code>.</li>
             <li>Cada temática usa su pista; si falta, suena la ambiental. En <i>Ajustes</i> ves qué fichero se usará.</li>
           </ul>
@@ -1127,7 +1127,7 @@
             <input type="range" min="0" max="100" step="5" x-model.number="sfxVolumeInput" @change="saveFx({ sfxVolume: sfxVolumeInput })" class="w-40" data-testid="sfx-volume">
             <span class="text-gray-500 w-10" x-text="sfxVolumeInput + '%'"></span>
           </label>
-          <p class="text-xs text-gray-400 mb-1">Independiente del volumen de la música (que se ajusta en la propia TV). La música baja mientras suena un efecto. El navegador de la TV necesita un clic para el audio (el botón de música o cualquier clic en la TV).</p>
+          <p class="text-xs text-gray-400 mb-1">Independiente del volumen de la música (que se ajusta en la propia TV). La música baja mientras suena un efecto. Si el navegador de la TV bloquea el audio, un clic en cualquier parte de la TV arranca a la vez efectos y música.</p>
           <span class="text-sm text-gray-600" x-text="fxMsg"></span>
         </div>
 
@@ -1145,7 +1145,7 @@
             </template>
           </div>
           <p class="text-xs mt-3" :class="musicUrl ? 'text-green-600' : 'text-gray-400'"
-             x-text="musicUrl ? ('Música de la TV: ' + musicUrl + ' (se activa con el botón de la propia TV)') : ('Música de la TV: falta audio/' + ({ none: 'ambient', halloween: 'halloween', navidad: 'navidad' })[theme] + '.mp3 en el servidor')"></p>
+             x-text="musicUrl ? ('Música de la TV: ' + musicUrl + ' (suena sola en la TV; su botón la silencia o la reactiva)') : ('Música de la TV: falta audio/' + ({ none: 'ambient', halloween: 'halloween', navidad: 'navidad' })[theme] + '.mp3 en el servidor')"></p>
         </div>
 
         <!-- Auto-purge -->
@@ -1863,6 +1863,8 @@
         musicUrl: null,
         musicPlaying: false,
         musicBlocked: false,   // TV: play() rejected by the browser's autoplay policy
+        musicMuted: false,     // TV: muted by the operator with the music button (remembered in this browser)
+        musicError: false,     // TV: the track failed to load (then it does not count as "should sound")
         audioBlocked: false,   // TV: show the "sound blocked" notice
         musicVolume: 0.3,
         // Avance automático (lo decide el servidor; el cliente solo lo muestra)
@@ -2134,13 +2136,21 @@
 
           setInterval(() => { if (this.autoPending) this.nowTick = Date.now(); this.sfxTick(); this.checkAudioBlocked(); }, 250);
 
-          // TV: el audio se desbloquea con el clic del botón de música o con cualquier clic/tecla en la TV
+          // TV: one click/key anywhere unlocks the effects and starts the music (the music button only mutes/unmutes)
           if (this.view === 'tv' && window.PQSfx) {
             PQSfx.onPlay((name, dur) => this.duckMusic(dur));
-            const unlock = () => { if (this.view === 'tv') { PQSfx.unlock(); this.musicBlocked = false; } }; // a gesture lets play() run too
+            this.musicMuted = pqLocal.get('pq_musicMuted') === '1';
+            // One gesture anywhere unlocks both: the effects (AudioContext) and the music (unless muted). The
+            // music button handles its own click (mute / unmute), so it is skipped here.
+            const unlock = (e) => {
+              if (this.view !== 'tv') return;
+              PQSfx.unlock();
+              if (!(e && e.target && e.target.closest && e.target.closest('[data-music-toggle]'))) this.startMusic();
+            };
             document.addEventListener('pointerdown', unlock);
             document.addEventListener('keydown', unlock);
             PQSfx.unlock(); // starts right away if the browser allows autoplay; otherwise stays suspended
+            // (the music is tried as soon as its URL arrives with the state: setMusicUrl)
           }
 
           // Recordatorio amable al volver de otra app/pestaña. Solo visual: la reconexión ya la hace
@@ -2788,7 +2798,7 @@
 
         // Only the TV view has an <audio>; players never play anything.
         musicEl() {
-          return this.view === 'tv' ? this.$refs.music || null : null;
+          return this.view === 'tv' && this.$refs ? this.$refs.music || null : null;
         },
 
         setMusicUrl(url) {
@@ -2796,11 +2806,11 @@
           this.musicUrl = url || null;
           const a = this.musicEl();
           if (!a) return;
-          const wasPlaying = !a.paused;
           a.pause();
+          this.musicError = false;
           if (this.musicUrl) {
             a.src = this.musicUrl;
-            if (wasPlaying) a.play().catch(e => this.musicPlayFailed(e));
+            this.startMusic(); // on by default: plays now if autoplay is allowed, otherwise on the first gesture
           } else {
             a.removeAttribute('src');
             a.load();
@@ -2809,29 +2819,40 @@
           }
         },
 
-        // TV only: audio is blocked while the AudioContext is not running (or music play() was rejected),
-        // unless both sound effects and music are off
+        // TV only: the music should sound when there is a track for the theme, it loads and it is not muted
+        get musicWanted() {
+          return this.view === 'tv' && !!this.musicUrl && !this.musicMuted && !this.musicError;
+        },
+        // Start the music if it should sound and is not already playing. Rejected (autoplay policy): it is
+        // retried on the next gesture; the "sound blocked" notice stays meanwhile.
+        startMusic() {
+          const a = this.musicEl();
+          if (!a || !this.musicWanted || !a.paused) return;
+          if (a.getAttribute('src') !== this.musicUrl) a.src = this.musicUrl;
+          a.volume = this.musicVolume;
+          const p = a.play();
+          if (p && p.catch) p.catch(e => this.musicPlayFailed(e));
+        },
+        // TV only: blocked while something that should sound does not: effects on but AudioContext not running,
+        // or music wanted but not playing. Nothing to sound (effects off, music muted or no track): no notice.
         checkAudioBlocked() {
           if (this.view !== 'tv' || !window.PQSfx || !PQSfx.supported) { this.audioBlocked = false; return; }
-          const wanted = this.sfx.enabled || !!this.musicUrl;
-          this.audioBlocked = wanted && (!PQSfx.ready() || this.musicBlocked);
+          this.audioBlocked = (this.sfx.enabled && !PQSfx.ready()) || (this.musicWanted && !this.musicPlaying);
         },
         musicPlayFailed(e) {
           this.musicPlaying = false;
           if (e && e.name === 'NotAllowedError') this.musicBlocked = true;
         },
 
+        // Music button: mute / unmute (the music is on by default). The choice is kept in this browser.
         toggleMusic() {
           if (window.PQSfx) PQSfx.unlock(); // el mismo clic desbloquea los efectos
           const a = this.musicEl();
           if (!a || !this.musicUrl) return;
-          if (a.paused) {
-            if (a.getAttribute('src') !== this.musicUrl) a.src = this.musicUrl;
-            a.volume = this.musicVolume;
-            a.play().catch(e => this.musicPlayFailed(e));
-          } else {
-            a.pause();
-          }
+          this.musicMuted = !this.musicMuted;
+          pqLocal.set('pq_musicMuted', this.musicMuted ? '1' : '0');
+          if (this.musicMuted) a.pause();
+          else { this.musicError = false; this.startMusic(); }
         },
 
         setMusicVolume() {

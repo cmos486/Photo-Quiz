@@ -1,5 +1,15 @@
 # Changelog — rama review-evento
 
+## Música y efectos con un solo clic en la TV
+
+- Corrección: un clic en la TV desbloqueaba los efectos y quitaba el aviso, pero la música no arrancaba hasta
+  pulsar «Activar música». Ahora la música está activada por defecto: suena al cargar si el navegador lo permite
+  y, si no, el mismo clic en cualquier parte de la TV arranca efectos y música.
+- El botón de música solo silencia / reactiva; el silencio se recuerda en ese navegador.
+- El aviso «Sonido bloqueado» sigue mientras falte algo que debería sonar (efectos activados o música no
+  silenciada) y desaparece cuando todo suena.
+- Prueba: `test-tv-music-browser.js` (Chrome; Firefox si está instalado en Playwright).
+
 ## Aviso de sonido bloqueado: arriba a la derecha
 
 - El aviso «🔇 Sonido bloqueado» pasa del centro a la esquina superior derecha (en las rondas, a la izquierda del
