@@ -195,6 +195,10 @@ const REACTIONS = ['😂', '😮', '😍', '👏', '🎄'];
 const REACTION_PLAYER_MS = 1500;  // at most one reaction per player every 1.5 s
 const REACTION_GLOBAL_PER_S = 10; // and at most 10 per second to the TV, all players together
 const reactionsOpen = (session) => session.state === 'revealed' || session.state === 'finished';
+// TV sound effects (synthesised in the browser): on/off and their own volume, separate from the music
+addColumnIfMissing('session', 'sfx_enabled', 'INTEGER DEFAULT 1');
+addColumnIfMissing('session', 'sfx_volume', 'INTEGER DEFAULT 60'); // 0..100
+const sfxInfo = (session) => ({ enabled: !!session.sfx_enabled, volume: session.sfx_volume ?? 60 });
 const reactionsInfo = (session) => ({ enabled: !!session.reactions_enabled, open: reactionsOpen(session), emojis: REACTIONS });
 const pointsDefaults = (session = stmts.getSession.get()) => ({
   photo: session.default_photo_points ?? POINTS.DEFAULT,
@@ -711,6 +715,7 @@ function statePayload(state) {
     podium: state.podium,                 // { step, total, revealed, done, ranking, pending } when finished
     streaks: state.streaks,               // { playerId: n } consecutive hits (n >= 2), revealed rounds only
     reactions: reactionsInfo(state.session),
+    sfx: sfxInfo(state.session),
     ...autoInfo(state.session),
   };
 }
@@ -787,7 +792,7 @@ app.get('/api/state', (req, res) => {
       state.currentPhoto = p;
     }
   }
-  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), reactions: reactionsInfo(state.session), ...autoInfo(state.session) });
+  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), reactions: reactionsInfo(state.session), sfx: sfxInfo(state.session), ...autoInfo(state.session) });
 });
 
 // ---- All routes below require admin auth ----
@@ -1266,14 +1271,18 @@ app.post('/api/admin/points-apply', requireAdmin, (req, res) => {
   res.json({ ok: true, target, points: target === 'photos' ? d.photo : d.question, changed: r.changes });
 });
 
-// --- Admin: fun settings, applied live ({ reactions?: boolean })
+// --- Admin: fun settings, applied live ({ reactions?: boolean, sfx?: boolean, sfxVolume?: 0..100 })
 app.post('/api/admin/fx', requireAdmin, (req, res) => {
   const b = req.body || {};
   if (b.reactions !== undefined && typeof b.reactions !== 'boolean') return res.status(400).json({ error: 'reactions debe ser true o false' });
+  if (b.sfx !== undefined && typeof b.sfx !== 'boolean') return res.status(400).json({ error: 'sfx debe ser true o false' });
+  if (b.sfxVolume !== undefined && (!Number.isInteger(b.sfxVolume) || b.sfxVolume < 0 || b.sfxVolume > 100)) return res.status(400).json({ error: 'El volumen de efectos debe ser un entero entre 0 y 100' });
   if (b.reactions !== undefined) db.prepare('UPDATE session SET reactions_enabled = ? WHERE id = 1').run(b.reactions ? 1 : 0);
+  if (b.sfx !== undefined) db.prepare('UPDATE session SET sfx_enabled = ? WHERE id = 1').run(b.sfx ? 1 : 0);
+  if (b.sfxVolume !== undefined) db.prepare('UPDATE session SET sfx_volume = ? WHERE id = 1').run(b.sfxVolume);
   broadcastState();
   const s = stmts.getSession.get();
-  res.json({ ok: true, reactions: !!s.reactions_enabled });
+  res.json({ ok: true, reactions: !!s.reactions_enabled, sfx: sfxInfo(s) });
 });
 
 // --- Admin: visual theme (cosmetic; broadcast so TV/players update without reloading)

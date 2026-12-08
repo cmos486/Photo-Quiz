@@ -1072,7 +1072,7 @@
           <p x-show="gameState !== 'lobby'" class="text-xs text-gray-400 mt-2">«Aplicar a todas» está bloqueado durante la partida.</p>
         </div>
 
-        <!-- Diversión: reacciones (y efectos de sonido) -->
+        <!-- Diversión: reacciones y efectos de sonido -->
         <div class="bg-white rounded-xl shadow p-4 mb-4" data-testid="fun-settings">
           <h2 class="font-bold text-gray-700 mb-2">Diversión</h2>
           <p class="text-xs text-gray-400 mb-3">Se aplica al momento en la TV y en los móviles.</p>
@@ -1080,6 +1080,16 @@
             <input type="checkbox" :checked="reactions.enabled" @change="saveFx({ reactions: $event.target.checked })" data-testid="reactions-toggle">
             Reacciones (los móviles envían emojis a la TV al revelar, en el ranking y en el podio)
           </label>
+          <label class="flex items-center gap-2 text-sm mb-2">
+            <input type="checkbox" :checked="sfx.enabled" @change="saveFx({ sfx: $event.target.checked })" data-testid="sfx-toggle">
+            Efectos de sonido (solo en la TV: ronda, revelación, ranking, redoble y fanfarria del podio; tic-tac en automático)
+          </label>
+          <label class="flex items-center gap-2 text-sm mb-2">
+            Volumen de los efectos
+            <input type="range" min="0" max="100" step="5" x-model.number="sfxVolumeInput" @change="saveFx({ sfxVolume: sfxVolumeInput })" class="w-40" data-testid="sfx-volume">
+            <span class="text-gray-500 w-10" x-text="sfxVolumeInput + '%'"></span>
+          </label>
+          <p class="text-xs text-gray-400 mb-1">Independiente del volumen de la música (que se ajusta en la propia TV). La música baja mientras suena un efecto. El navegador de la TV necesita un clic para el audio (el botón de música o cualquier clic en la TV).</p>
           <span class="text-sm text-gray-600" x-text="fxMsg"></span>
         </div>
 
@@ -1533,6 +1543,104 @@
     })(window);
   </script>
   <script>
+    /* Efectos de sonido de la TV, sintetizados con Web Audio (sin ficheros). Solo la vista TV llama a
+       unlock()/play(); si el navegador bloquea el audio o no hay Web Audio, todo es un no-op silencioso. */
+    (function (global) {
+      const AC = global.AudioContext || global.webkitAudioContext;
+      let ctx = null, master = null, enabled = true, volume = 0.6, onPlay = null, noiseBuf = null;
+      const stats = { nodes: 0, played: 0, errors: 0 }; // para las pruebas
+      function unlock() {
+        try {
+          if (!AC) return;
+          if (!ctx) { ctx = new AC(); master = ctx.createGain(); master.gain.value = volume; master.connect(ctx.destination); }
+          if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+        } catch { stats.errors++; }
+      }
+      const ready = () => !!(ctx && ctx.state === 'running');
+      function env(g, t, peak, dur, attack = 0.01) {
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(peak, t + attack);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      }
+      function tone(freq, t, dur, o = {}) {
+        const osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.type = o.type || 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+        if (o.slide) osc.frequency.exponentialRampToValueAtTime(o.slide, t + dur);
+        env(g, t, o.gain || 0.25, dur, o.attack);
+        osc.connect(g); g.connect(master);
+        osc.start(t); osc.stop(t + dur + 0.05);
+        stats.nodes += 2;
+      }
+      function noise(t, dur, o = {}) {
+        if (!noiseBuf) {
+          noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+          const d = noiseBuf.getChannelData(0);
+          for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        }
+        const src = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+        src.buffer = noiseBuf;
+        f.type = o.filter || 'highpass'; f.frequency.value = o.freq || 1000;
+        env(g, t, o.gain || 0.2, dur, o.attack || 0.003);
+        src.connect(f); f.connect(g); g.connect(master);
+        src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+        stats.nodes += 3;
+      }
+      // Cascabeles (Navidad): ráfagas cortas de ruido muy agudo + un tintineo metálico
+      function jingle(t, dur) {
+        for (let x = 0; x < dur; x += 0.09) {
+          noise(t + x, 0.07, { freq: 7000, gain: 0.12 });
+          tone(2600 + Math.random() * 900, t + x, 0.12, { type: 'triangle', gain: 0.05 });
+        }
+      }
+      const NOTE = (n) => 440 * Math.pow(2, (n - 69) / 12); // MIDI -> Hz
+      const SOUNDS = {
+        roundStart(t) { tone(NOTE(72), t, 0.14, { type: 'triangle' }); tone(NOTE(79), t + 0.11, 0.22, { type: 'triangle' }); return 0.4; },
+        reveal(t, x) {
+          [72, 76, 79, 84].forEach((n, i) => tone(NOTE(n), t + i * 0.08, 0.35, { type: 'triangle', gain: 0.22 }));
+          if (x.xmas) jingle(t, 0.9);
+          return x.xmas ? 1 : 0.7;
+        },
+        rankShuffle(t) {
+          tone(260, t, 0.35, { type: 'sawtooth', slide: 900, gain: 0.06 });
+          [0, 0.07, 0.14].forEach((d, i) => tone(NOTE(84 + i * 3), t + 0.3 + d, 0.08, { type: 'square', gain: 0.05 }));
+          return 0.6;
+        },
+        drumroll(t) {
+          // Redoble que acelera y crece; golpe de platillo al final
+          let x = 0, gap = 0.07, i = 0;
+          while (x < 1.35) { noise(t + x, 0.06, { filter: 'bandpass', freq: 1800, gain: 0.05 + 0.25 * (x / 1.35) }); x += gap; gap = Math.max(0.035, gap * 0.97); i++; }
+          noise(t + 1.4, 0.9, { freq: 5000, gain: 0.25 });
+          tone(90, t + 1.4, 0.4, { type: 'sine', gain: 0.4, slide: 50 });
+          return 2;
+        },
+        fanfare(t, x) {
+          const seq = [[67, 0, 0.16], [72, 0.16, 0.16], [76, 0.32, 0.16], [79, 0.48, 0.5], [76, 1.0, 0.16], [79, 1.16, 0.9]];
+          for (const [n, d, len] of seq) { tone(NOTE(n), t + d, len, { type: 'sawtooth', gain: 0.1 }); tone(NOTE(n - 12), t + d, len, { type: 'square', gain: 0.05 }); }
+          [60, 64, 67].forEach(n => tone(NOTE(n), t + 1.16, 1, { type: 'triangle', gain: 0.08 }));
+          if (x.xmas) jingle(t, 2.1);
+          return 2.2;
+        },
+        tick(t) { tone(1500, t, 0.04, { type: 'square', gain: 0.08, attack: 0.002 }); return 0.1; },
+      };
+      function play(name, opts = {}) {
+        try {
+          if (!enabled || !ready() || !SOUNDS[name]) return false;
+          const dur = SOUNDS[name](ctx.currentTime + 0.02, opts);
+          stats.played++;
+          if (onPlay) onPlay(name, dur);
+          return true;
+        } catch { stats.errors++; return false; }
+      }
+      global.PQSfx = {
+        unlock, play, stats, ready,
+        setEnabled(v) { enabled = !!v; },
+        setVolume(v) { volume = Math.max(0, Math.min(1, v)); if (master) master.gain.value = volume; },
+        onPlay(fn) { onPlay = fn; },
+      };
+    })(window);
+  </script>
+  <script>
     function app() {
       // Storage can throw (private mode, blocked site data): never let that break the game.
       // If it fails, the player simply isn't remembered after a reload (a new player, as before).
@@ -1579,6 +1687,55 @@
         scoresHidden: false,    // la última ronda y el podio ocultan las puntuaciones hasta el 1º
         podiumDrum: null,       // puesto que suena con redoble
         finalResult: null,      // { place, score } propio, cuando sale el 1º
+        // Efectos de sonido de la TV (ajustes del servidor; solo suenan en la vista TV)
+        sfx: { enabled: true, volume: 60 },
+        sfxVolumeInput: 60,
+        _sfxPrev: null,        // { state, itemKey } anterior, para sonar solo en los cambios
+        _sfxOrder: '',         // orden del ranking antes de revelar
+        _lastTick: null,
+        _duckTimer: null,
+        applySfx(d) {
+          if (!d || !d.sfx) return;
+          if (d.sfx.volume !== this.sfx.volume) this.sfxVolumeInput = d.sfx.volume;
+          this.sfx = d.sfx;
+          if (window.PQSfx) { PQSfx.setEnabled(d.sfx.enabled && this.view === 'tv'); PQSfx.setVolume(d.sfx.volume / 100); }
+        },
+        playSfx(name) {
+          if (this.view !== 'tv' || !this.sfx.enabled || !window.PQSfx) return;
+          PQSfx.play(name, { xmas: this.theme === 'navidad' });
+        },
+        // Mientras suena un efecto, la música baja y luego vuelve
+        duckMusic(seconds) {
+          const a = this.musicEl();
+          if (!a) return;
+          a.volume = this.musicVolume * 0.3;
+          clearTimeout(this._duckTimer);
+          this._duckTimer = setTimeout(() => { a.volume = this.musicVolume; }, seconds * 1000 + 250);
+        },
+        // Sonidos de inicio de ronda y revelación, solo en transiciones (no al cargar la página)
+        sfxOnState(data) {
+          const prev = this._sfxPrev;
+          this._sfxPrev = { state: data.state, itemKey: this.itemKey };
+          if (!prev || this.view !== 'tv') return;
+          if (data.state === 'playing' && (prev.state !== 'playing' || prev.itemKey !== this.itemKey)) this.playSfx('roundStart');
+          if (data.state === 'revealed' && prev.state === 'playing') {
+            this._sfxOrder = this.ranking.map(p => p.id).join(',');
+            this.playSfx('reveal');
+          }
+        },
+        // Tras revelar, si el ranking cambia de orden
+        sfxOnRanking() {
+          if (this.view !== 'tv' || this.gameState !== 'revealed' || this.scoresHidden || !this._sfxOrder) return;
+          const order = this.ranking.map(p => p.id).join(',');
+          if (order !== this._sfxOrder) setTimeout(() => this.playSfx('rankShuffle'), 900);
+          this._sfxOrder = '';
+        },
+        // Tic-tac en los últimos 5 s, solo en automático (el único modo con límite de tiempo real)
+        sfxTick() {
+          if (this.view !== 'tv' || this.autoMode !== 'auto' || this.gameState !== 'playing' || !this.autoPending || this.autoPending.action !== 'reveal') { this._lastTick = null; return; }
+          const left = Math.max(0, Math.ceil((this.autoPending.deadline - Date.now()) / 1000));
+          if (left >= 1 && left <= 5 && left !== this._lastTick) { this._lastTick = left; this.playSfx('tick'); }
+        },
         // Reacciones (móvil -> TV). El servidor valida lista, fase y límites; aquí solo se evita el spam.
         reactions: { enabled: true, open: false, emojis: [] },
         reactionCooldown: false,
@@ -1759,7 +1916,10 @@
           this.scoresHidden = !!d.scoresHidden;
           if (!this.podium) { this.finalResult = null; this.podiumDrum = null; }
           else if (!this.podium.pending) this.podiumDrum = null;
-          if (this.podium && this.podium.revealed.some(g => g.place === 1) && !(prev && prev.revealed.some(g => g.place === 1))) this.celebrate();
+          if (this.podium && this.podium.revealed.some(g => g.place === 1) && !(prev && prev.revealed.some(g => g.place === 1))) {
+            this.celebrate();
+            if (prev) this.playSfx('fanfare'); // solo en directo, no al recargar
+          }
         },
         applyStreaks(d) {
           if (!d || !d.streaks) return;
@@ -1910,7 +2070,15 @@
             this.playerJoined = true;
           }
 
-          setInterval(() => { if (this.autoPending) this.nowTick = Date.now(); }, 250);
+          setInterval(() => { if (this.autoPending) this.nowTick = Date.now(); this.sfxTick(); }, 250);
+
+          // TV: el audio se desbloquea con el clic del botón de música o con cualquier clic/tecla en la TV
+          if (this.view === 'tv' && window.PQSfx) {
+            PQSfx.onPlay((name, dur) => this.duckMusic(dur));
+            const unlock = () => { if (this.view === 'tv') PQSfx.unlock(); };
+            document.addEventListener('pointerdown', unlock);
+            document.addEventListener('keydown', unlock);
+          }
 
           // Recordatorio amable al volver de otra app/pestaña. Solo visual: la reconexión ya la hace
           // socket.io. Si la sesión se perdió (playerJoined = false) no se muestra y el flujo sigue igual.
@@ -1973,6 +2141,8 @@
             this.applyPodium(data);
             this.applyStreaks(data);
             if (data.reactions) this.reactions = data.reactions;
+            this.applySfx(data);
+            this.sfxOnState(data);
             if (data.state === 'revealed') {
               if (data.currentPhotoAuthorName) {
                 this.revealedAuthorName = data.currentPhotoAuthorName;
@@ -2011,6 +2181,7 @@
           this.socket.on('players_update', (data) => {
             this.players = data.players;
             this.ranking = this.sortRanking(data.players);
+            this.sfxOnRanking();
           });
 
           this.socket.on('players_online', (data) => {
@@ -2040,6 +2211,7 @@
           this.socket.on('podium_drumroll', (d) => {
             if (!d) return;
             this.podiumDrum = d.place;
+            this.playSfx('drumroll');
             if (this.podium) this.podium = { ...this.podium, pending: true };
           });
           this.socket.on('podium_step', (d) => {
@@ -2084,6 +2256,7 @@
             this.applyPodium(data);
             this.applyStreaks(data);
             if (data.reactions) this.reactions = data.reactions;
+            this.applySfx(data);
             this.players = data.players;
             this.ranking = this.sortRanking(data.players);
             this.gameUrl = data.session.game_url;
@@ -2573,6 +2746,7 @@
         },
 
         toggleMusic() {
+          if (window.PQSfx) PQSfx.unlock(); // el mismo clic desbloquea los efectos
           const a = this.musicEl();
           if (!a || !this.musicUrl) return;
           if (a.paused) {
