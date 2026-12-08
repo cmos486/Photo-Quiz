@@ -435,7 +435,7 @@ pico 12,4 %; RAM media 25 MiB, pico 49 MiB; hasta 57 conexiones TCP; subida de f
 ### Límites conocidos
 
 - Dos jugadores con el mismo nombre salen dos veces en el ranking; se pueden **fusionar** desde el panel.
-- Un corte sucio (móvil sin red o congelado) tarda ~22–35 s en detectarse (ping 25 s + timeout 20 s): mientras,
+- Un corte sucio (móvil sin red o congelado) tarda entre 20 y 35 s en detectarse (ping 25 s + timeout 20 s): mientras,
   el jugador cuenta como conectado y el «X/Y» lo incluye (p. ej. 23/24).
 - Controles de texto (`\u0000`, tabuladores) en el nombre se guardan tal cual.
 
