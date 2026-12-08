@@ -330,9 +330,14 @@ memoria (tras reiniciar el contenedor hay que volver a entrar).
 - Antes de entrar se pide el nombre con una indicación clara y un botón **Entrar** grande.
 - Mientras esperan a que empiece, el móvil muestra cómo se juega con un texto genérico (en el lobby aún no se
   sabe el modo): en cada ronda, una foto o una pregunta en la TV; si es foto, quién la hizo; si es pregunta, la
-  respuesta correcta; los puntos de cada ronda salen en pantalla. La portada dice «Fotos y preguntas». Al
+  respuesta correcta; cada ronda muestra cuántos puntos vale. La portada dice «Fotos y preguntas». Al
   empezar la partida da paso a los botones de voto o de respuesta, con su texto y su estado («Votando» o
   «Respondiendo») según la ronda.
+- La **TV muestra las instrucciones en el lobby**: junto al QR, un bloque «Cómo se juega» con las mismas líneas
+  que el móvil (una sola fuente, `howToPlay()` en `index.html`), más «Tras cada ronda puedes enviar reacciones a
+  la pantalla» (solo con Reacciones activadas) y «Acierta seguido para encender tu racha». Cabe sin scroll en
+  1920x1080 y 1366x768 con una lista de unos 20 jugadores (en pantallas bajas, QR y texto algo más compactos).
+  Desaparece al empezar la partida.
 - En la espera y durante la partida, bajo «Jugando como», un recordatorio: «No cierres esta página ni cambies
   de app para no perder tu sitio». Al volver de otra app tras más de 1 s, aviso efímero «¡De nuevo aquí!».
 
@@ -545,6 +550,7 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `test-upload-limit.js` | Límite `MAX_UPLOAD_MB` y 413 (solo local) | `ADMIN_PASSWORD=xxx node test-upload-limit.js http://localhost:3001` |
 | `test-fun.js` | Podio sin fugas (empates, < 3 jugadores, reconexiones, doble clic), racha (con fusión), resumen, reacciones (fase, lista, límites) y galería (válida, revocada, caducada, inventada, sin fotos). Sockets/API, servidor vacío, BD aislada | `ADMIN_PASSWORD=xxx DB=./data/quiz.db node test-fun.js http://localhost:3001` |
 | `test-player-texts-browser.js` | Chrome (Playwright): textos del móvil en portada y lobby (genéricos) y en partida de fotos, preguntas y mixta (texto y estado de cada ronda); cero errores de JS | `ADMIN_PASSWORD=xxx node test-player-texts-browser.js http://localhost:3001 [--shots DIR]` |
+| `test-tv-lobby-browser.js` | Chrome (Playwright): «Cómo se juega» en el lobby de la TV con las 3 temáticas a 1920x1080 y 1366x768 y 21 jugadores (bloque, QR de tamaño suficiente, lista visible, sin scroll, contraste), misma fuente que el móvil, línea de reacciones según Ajustes, desaparece al empezar; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-lobby-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-tv-audio-browser.js` | Chrome (Playwright): aviso «Sonido bloqueado» en la TV sin interacción (sin tapar foto ni pregunta), desaparece tras un clic, no sale con efectos desactivados y sin música ni con autoplay permitido; nunca en móvil/admin; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-audio-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-fun-browser.js` | Lo mismo en Chrome (Playwright) con capturas: podio en TV/admin/móvil, reacciones, racha, resumen, galería, interruptores en caliente y Web Audio; cero errores de JS | `ADMIN_PASSWORD=xxx node test-fun-browser.js http://localhost:3001 [--shots DIR]` |
 | `simulate.sh` + `sim-players.js` | 20 autores, 20 fotos, 20 jugadores, partida entera | `BASE=http://localhost:3001 ADMIN_PASSWORD=xxx ./simulate.sh` |

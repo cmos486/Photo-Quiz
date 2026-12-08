@@ -1,5 +1,13 @@
 # Changelog — rama review-evento
 
+## Instrucciones en el lobby de la TV
+
+- La TV, en el lobby, muestra «Cómo se juega» junto al QR: las 4 líneas del móvil (misma fuente, `howToPlay()`),
+  más reacciones (solo si están activadas) y racha, con icono a la izquierda y letra grande. El QR sigue a 400 px
+  en 1920x1080 (algo menor en pantallas bajas) y la lista de jugadores sigue visible, sin scroll. Solo en el lobby.
+- Móvil: la línea de puntos pasa a «Cada ronda muestra cuántos puntos vale» (la misma que la TV).
+- Prueba: `test-tv-lobby-browser.js`.
+
 ## Reacciones por temática
 
 - Móvil: línea «Envía una reacción a la pantalla» sobre la barra; botones de 48 px, seis por fila, sin scroll

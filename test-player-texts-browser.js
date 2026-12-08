@@ -67,7 +67,7 @@ async function api(method, url, body) {
   await p.waitForSelector('[data-testid=lobby-help]');
   const lobbyOk = async (tag) => {
     const t = await p.textContent('[data-testid=lobby-help]');
-    check(t.includes('una foto o una pregunta') && t.includes('Si es una foto') && t.includes('Si es una pregunta') && t.includes('salen en pantalla'), `lobby (${tag}): cubre fotos y preguntas`, t.replace(/\s+/g, ' '));
+    check(t.includes('una foto o una pregunta') && t.includes('Si es una foto') && t.includes('Si es una pregunta') && t.includes('cuántos puntos vale'), `lobby (${tag}): cubre fotos y preguntas`, t.replace(/\s+/g, ' '));
     check(!/Mira la (foto|pregunta)/.test(t), `lobby (${tag}): sin el texto antiguo de un solo tipo`);
   };
   await lobbyOk('inicial');

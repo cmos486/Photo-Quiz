@@ -170,6 +170,18 @@
     [data-theme="navidad"] .pq-reminder { color: var(--pq-accent-2); }
     [data-theme="navidad"] .pq-card { border: 2px solid var(--pq-line); }
     .pq-tv[data-theme="navidad"] .pq-panel { border-top: 4px solid var(--pq-line); }
+    /* TV lobby QR: never bigger than 400 px, and smaller on short screens so the instructions fit */
+    .pq-tv-qr canvas { width: min(400px, 40vh) !important; height: auto !important; display: block; }
+    /* Short screens (1366x768): a bit more compact so a full player list still fits without scrolling */
+    @media (max-height: 800px) {
+      .pq-tv-qr canvas { width: 36vh !important; }
+      .pq-tv-qr { padding: 1rem !important; }
+      .pq-tv-howto { padding-top: 1rem !important; padding-bottom: 1rem !important; }
+      .pq-tv-howto h2 { font-size: 1.5rem !important; margin-bottom: .5rem !important; }
+      .pq-tv-howto ul { font-size: 1.25rem !important; }
+      .pq-tv-howto ul > li + li { margin-top: .5rem !important; }
+      .pq-tv-howto li > span:first-child { font-size: 1.875rem !important; }
+    }
     .pq-tv[data-theme="navidad"] .pq-rank-item { color: #3a1a12; }
 
     /* ---------- TV ---------- */
@@ -280,14 +292,27 @@
       </div>
 
       <!-- TV: Lobby -->
-      <div x-show="gameState === 'lobby'" class="flex flex-col items-center justify-center min-h-screen p-8" x-init="$watch('gameState', v => { if (v === 'lobby') $nextTick(() => renderQR()) })">
-          <h1 class="text-6xl font-bold mb-4 pq-title"><span x-show="theme !== 'none'" x-text="themeEmojis[0] + ' '"></span>📷 Photo Quiz<span x-show="theme !== 'none'" x-text="' ' + themeEmojis[1]"></span></h1>
-          <p class="text-gray-400 text-2xl mb-8">Esperando jugadores...</p>
-          <div class="bg-white p-6 rounded-2xl mb-8">
-            <canvas id="qr-canvas"></canvas>
+      <div x-show="gameState === 'lobby'" class="flex flex-col items-center justify-center min-h-screen px-8 py-6" x-init="$watch('gameState', v => { if (v === 'lobby') $nextTick(() => renderQR()) })">
+          <h1 class="text-6xl font-bold mb-2 pq-title"><span x-show="theme !== 'none'" x-text="themeEmojis[0] + ' '"></span>📷 Photo Quiz<span x-show="theme !== 'none'" x-text="' ' + themeEmojis[1]"></span></h1>
+          <p class="text-gray-400 text-2xl mb-4">Esperando jugadores...</p>
+          <div class="flex items-center justify-center gap-12 w-full max-w-7xl mb-4">
+            <div class="flex flex-col items-center shrink-0">
+              <div class="bg-white p-6 rounded-2xl mb-4 pq-tv-qr" data-testid="tv-qr">
+                <canvas id="qr-canvas"></canvas>
+              </div>
+              <p class="text-gray-400 text-xl" x-text="gameUrl || 'URL no configurada'"></p>
+            </div>
+            <!-- Cómo se juega: same lines as the phone lobby (howToPlay), plus reactions and streak -->
+            <div class="bg-gray-900 rounded-2xl px-8 py-6 max-w-2xl text-white pq-panel pq-tv-howto" data-testid="tv-howto">
+              <h2 class="text-3xl font-bold mb-4 pq-title">Cómo se juega</h2>
+              <ul class="space-y-3 text-2xl 2xl:text-3xl leading-snug">
+                <template x-for="l in howToPlay('tv')" :key="l.key">
+                  <li class="flex items-center gap-4" :data-testid="'tv-howto-' + l.key"><span class="text-4xl w-12 text-center shrink-0" x-text="l.icon"></span><span x-html="l.html"></span></li>
+                </template>
+              </ul>
+            </div>
           </div>
-          <p class="text-gray-400 text-xl mb-8" x-text="gameUrl || 'URL no configurada'"></p>
-          <div class="flex flex-wrap gap-3 justify-center max-w-2xl">
+          <div class="flex flex-wrap gap-3 justify-center max-w-5xl" data-testid="tv-players">
             <template x-for="p in players.filter(p => onlinePlayers.includes(p.id))" :key="p.id">
               <div class="bg-gray-800 px-4 py-2 rounded-full text-lg flex items-center gap-2">
                 <span class="w-3 h-3 rounded-full bg-green-400"></span>
@@ -295,7 +320,7 @@
               </div>
             </template>
           </div>
-          <p class="text-gray-500 mt-6 text-xl" x-text="players.filter(p => onlinePlayers.includes(p.id)).length + ' jugadores conectados'"></p>
+          <p class="text-gray-500 mt-4 text-xl" data-testid="tv-player-count" x-text="players.filter(p => onlinePlayers.includes(p.id)).length + ' jugadores conectados'"></p>
       </div>
 
       <!-- TV: Pregunta (jugando o revelada) -->
@@ -952,7 +977,7 @@
           <ol class="list-decimal pl-5 space-y-1">
             <li><b>Antes</b>: en <i>Ajustes</i>, «Borrar datos» deja la partida limpia (conserva el historial; «Borrar TODO» también borra el historial). Configura la <b>URL pública</b>: es la que lleva el QR de la TV.</li>
             <li>Crea los <b>autores</b> y sube sus fotos (máx. <span x-text="maxUploadMB"></span> MB por foto).</li>
-            <li>Abre la <b>TV</b> (<code>?view=tv</code>) en la pantalla grande. Los jugadores escanean el QR y ponen su nombre; los ves en «Jugadores».</li>
+            <li>Abre la <b>TV</b> (<code>?view=tv</code>) en la pantalla grande. Los jugadores escanean el QR y ponen su nombre; los ves en «Jugadores». Mientras esperan, la TV muestra junto al QR las instrucciones de «Cómo se juega» (las mismas que el móvil, más reacciones y racha).</li>
             <li><b>Empezar</b>: las fotos se barajan. En cada ronda de foto, cada uno vota en su móvil quién hizo la foto; en cada ronda de pregunta, elige la respuesta (las rondas de pregunta funcionan igual en todo lo que sigue).</li>
             <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final, tanto en fotos como en preguntas. Cada acierto suma los puntos de esa ronda (<span x-text="pointsLimits.default"></span> por defecto, de <span x-text="pointsLimits.min"></span> a <span x-text="pointsLimits.max"></span>: se cambian en cada foto y en cada pregunta). Al terminar llega el <b>podio</b> (ver abajo); la partida queda en <i>Estadísticas</i> cuando se revela el 1º.</li>
             <li><b>Dónde se cambian los puntos</b>: en cada miniatura de foto, junto a cada pregunta de la lista al elegir preguntas en <i>Juego</i> y en el formulario de <i>Preguntas</i> (los dos últimos son el mismo dato). En <i>Ajustes → Puntos por defecto</i> eliges lo que vale una foto al subirla y una pregunta nueva, y <b>Aplicar a todas</b> pone ese valor en todas las fotos o preguntas (pide confirmación con cuántas cambian; solo sin partida en curso). Lo que se ve al empezar es lo que vale la ronda: cambiarlo durante la partida no la afecta.</li>
@@ -1262,11 +1287,10 @@
             <div class="bg-white rounded-2xl shadow border border-gray-100 p-4 sm:p-5 text-left max-w-sm mx-auto pq-card">
               <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-3">Cómo se juega</p>
               <ul class="space-y-3 text-gray-800 text-lg leading-snug">
-                <!-- Generic: in the lobby the game mode is not decided yet -->
-                <li class="flex items-center gap-3" data-testid="lobby-help-round"><span class="text-3xl w-10 text-center">📺</span><span>En cada ronda verás en la pantalla grande una <b>foto</b> o una <b>pregunta</b></span></li>
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">📷</span><span>Si es una foto, toca aquí <b>quién crees</b> que la hizo</span></li>
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🧠</span><span>Si es una pregunta, toca la <b>respuesta</b> correcta</span></li>
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🏆</span><span>Los <b>puntos</b> de cada ronda salen en pantalla<span x-show="gameSpeedMode"> (cuanto antes, más)</span></span></li>
+                <!-- Generic: in the lobby the game mode is not decided yet. Same source as the TV lobby (howToPlay) -->
+                <template x-for="l in howToPlay('player')" :key="l.key">
+                  <li class="flex items-center gap-3" :data-testid="'lobby-help-' + l.key"><span class="text-3xl w-10 text-center" x-text="l.icon"></span><span x-html="l.html"></span></li>
+                </template>
               </ul>
             </div>
           </div>
@@ -1984,6 +2008,23 @@
           document.body.appendChild(box);
           setTimeout(() => box.remove(), 6500);
         },
+        // "How to play": one source for the phone lobby and the TV lobby (only where to look / where to tap
+        // change). Static strings (rendered with x-html). The TV adds reactions (if enabled) and the streak.
+        howToPlay(where) {
+          const tv = where === 'tv';
+          const lines = [
+            { key: 'round', icon: '📺', html: `En cada ronda verás en ${tv ? 'esta pantalla' : 'la pantalla grande'} una <b>foto</b> o una <b>pregunta</b>` },
+            { key: 'photo', icon: '📷', html: `Si es una foto, toca ${tv ? 'en tu móvil' : 'aquí'} <b>quién crees</b> que la hizo` },
+            { key: 'question', icon: '🧠', html: 'Si es una pregunta, toca la <b>respuesta</b> correcta' },
+            { key: 'points', icon: '🏆', html: 'Cada ronda muestra <b>cuántos puntos</b> vale' + (this.gameSpeedMode ? ' (cuanto antes, más)' : '') },
+          ];
+          if (tv) {
+            if (this.reactions.enabled) lines.push({ key: 'reactions', icon: '😂', html: 'Tras cada ronda puedes enviar <b>reacciones</b> a la pantalla' });
+            lines.push({ key: 'streak', icon: '🔥', html: 'Acierta seguido para encender tu <b>racha</b>' });
+          }
+          return lines;
+        },
+
         get roundLabel() {
           return this.mode === 'photos' ? 'Foto' : 'Ronda';
         },

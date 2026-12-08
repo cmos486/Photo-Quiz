@@ -110,7 +110,8 @@ const overlap = (a, b) => a && b && a.x < b.x + b.width && b.x < a.x + a.width &
   await api('DELETE', `/api/admin/batches/${qb.id}`);
 
   await tv.mouse.click(683, 300);
-  await sleep(700);
+  await tv.waitForFunction(() => PQSfx.ready(), null, { timeout: 4000 }).catch(() => {}); // resume() is async
+  await sleep(400); // the notice is re-checked every 250 ms
   check(!(await tv.isVisible(notice)), 'tras un clic: el aviso desaparece');
   check(await tv.evaluate(() => PQSfx.ready()), 'tras un clic: AudioContext en marcha');
   await shot(tv, '03-tv-desbloqueado');
