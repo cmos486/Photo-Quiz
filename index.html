@@ -32,6 +32,11 @@
     .pq-streak { white-space: nowrap; }
     .pq-streak-burst { animation: pqBurst 1.6s ease-out both; }
     @keyframes pqBurst { 0% { transform: scale(.2); opacity: 0; } 20% { transform: scale(1.25); opacity: 1; } 35% { transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
+    /* Reacciones en la TV: suben por los bordes (nunca por el centro) y se desvanecen */
+    .pq-reaction { position: fixed; bottom: 0; z-index: 55; pointer-events: none; text-align: center; animation: pqFloat 3.2s ease-out forwards; }
+    .pq-reaction .e { font-size: 3.5rem; line-height: 1; filter: drop-shadow(0 2px 6px rgba(0,0,0,.5)); }
+    .pq-reaction .n { font-size: .8rem; color: #fff; background: rgba(0,0,0,.55); border-radius: 999px; padding: 1px 8px; white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
+    @keyframes pqFloat { 0% { transform: translateY(20px); opacity: 0; } 12% { opacity: 1; } 75% { opacity: 1; } 100% { transform: translateY(-62vh); opacity: 0; } }
     .pq-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 60; overflow: hidden; }
     .pq-confetti i { position: absolute; top: -20px; width: 10px; height: 16px; border-radius: 2px; animation: pqFall linear forwards; }
     @keyframes pqFall { to { transform: translateY(110vh) rotate(900deg); } }
@@ -249,6 +254,13 @@
     <div class="min-h-screen bg-gray-950 text-white pq-root pq-tv" :data-theme="theme">
       <!-- Efectos del tema (nieve / murciélagos): un canvas, solo en su tema, respeta reducir movimiento -->
       <canvas class="pq-fx" aria-hidden="true" x-init="startThemeFx($el)"></canvas>
+      <!-- Reacciones de los móviles (solo bordes laterales, para no tapar la foto ni la pregunta) -->
+      <template x-for="r in reactionsFx" :key="r.id">
+        <div class="pq-reaction" :style="'left:' + r.left + '%'" data-testid="tv-reaction">
+          <div class="e" x-text="r.emoji"></div>
+          <div class="n" x-text="r.name"></div>
+        </div>
+      </template>
 
       <!-- TV: música de fondo (solo TV; nunca en el móvil). Arranca en pausa: el navegador exige un clic. -->
       <div class="fixed top-4 left-4 z-50 flex items-center gap-3 bg-black/70 text-white text-base px-4 py-2 rounded-full opacity-70 hover:opacity-100 transition">
@@ -1060,6 +1072,17 @@
           <p x-show="gameState !== 'lobby'" class="text-xs text-gray-400 mt-2">«Aplicar a todas» está bloqueado durante la partida.</p>
         </div>
 
+        <!-- Diversión: reacciones (y efectos de sonido) -->
+        <div class="bg-white rounded-xl shadow p-4 mb-4" data-testid="fun-settings">
+          <h2 class="font-bold text-gray-700 mb-2">Diversión</h2>
+          <p class="text-xs text-gray-400 mb-3">Se aplica al momento en la TV y en los móviles.</p>
+          <label class="flex items-center gap-2 text-sm mb-2">
+            <input type="checkbox" :checked="reactions.enabled" @change="saveFx({ reactions: $event.target.checked })" data-testid="reactions-toggle">
+            Reacciones (los móviles envían emojis a la TV al revelar, en el ranking y en el podio)
+          </label>
+          <span class="text-sm text-gray-600" x-text="fxMsg"></span>
+        </div>
+
         <!-- Temática visual + música -->
         <div class="bg-white rounded-xl shadow p-4 mb-4">
           <h2 class="font-bold text-gray-700 mb-2">Temática visual</h2>
@@ -1183,6 +1206,16 @@
                     'bg-blue-100 text-blue-700': gameState === 'finished'
                   }"
                   x-text="gameState === 'lobby' ? 'Esperando...' : gameState === 'playing' ? 'Votando' : gameState === 'revealed' ? 'Revelado' : 'Terminado'"></span>
+          </div>
+
+          <!-- Reacciones: solo al revelar, en el ranking y en el podio (nunca mientras se vota) -->
+          <div x-show="reactionsVisible" class="h-24" aria-hidden="true"></div>
+          <div x-show="reactionsVisible" data-testid="reaction-bar"
+               class="fixed bottom-0 inset-x-0 z-40 flex justify-center gap-2 sm:gap-4 px-3 py-3 bg-white/90 border-t border-gray-200 shadow-lg pq-card">
+            <template x-for="e in reactions.emojis" :key="e">
+              <button @click="react(e)" :disabled="reactionCooldown" :aria-label="'Reaccionar ' + e"
+                      class="text-4xl w-14 h-14 rounded-full bg-gray-100 active:scale-90 transition disabled:opacity-40" x-text="e"></button>
+            </template>
           </div>
 
           <!-- Racha: animación corta al llegar a 3 aciertos seguidos -->
@@ -1546,6 +1579,29 @@
         scoresHidden: false,    // la última ronda y el podio ocultan las puntuaciones hasta el 1º
         podiumDrum: null,       // puesto que suena con redoble
         finalResult: null,      // { place, score } propio, cuando sale el 1º
+        // Reacciones (móvil -> TV). El servidor valida lista, fase y límites; aquí solo se evita el spam.
+        reactions: { enabled: true, open: false, emojis: [] },
+        reactionCooldown: false,
+        reactionsFx: [],
+        _reactionSeq: 0,
+        get reactionsVisible() {
+          return this.view === 'player' && this.playerJoined && this.reactions.enabled && this.reactions.open
+            && (this.gameState === 'revealed' || this.gameState === 'finished');
+        },
+        react(emoji) {
+          if (!this.reactionsVisible || this.reactionCooldown) return;
+          this.socket.emit('reaction', { emoji });
+          this.reactionCooldown = true;
+          setTimeout(() => { this.reactionCooldown = false; }, 1500);
+        },
+        showReaction(d) {
+          if (this.view !== 'tv' || !this.reactions.enabled || !d || typeof d.emoji !== 'string') return;
+          // Bordes izquierdo o derecho, al azar
+          const left = Math.random() < 0.5 ? 1 + Math.random() * 11 : 86 + Math.random() * 11;
+          const r = { id: ++this._reactionSeq, emoji: d.emoji, name: String(d.name || ''), left };
+          this.reactionsFx = [...this.reactionsFx.slice(-29), r];
+          setTimeout(() => { this.reactionsFx = this.reactionsFx.filter(x => x.id !== r.id); }, 3300);
+        },
         // Racha: aciertos seguidos por jugador (solo >= 2), calculada por el servidor al revelar
         streaks: {},
         streakBurst: false,
@@ -1893,6 +1949,7 @@
             if (this.playerJoined) {
               this.socket.emit('join', { playerId: this.playerId, name: this.playerName });
             }
+            if (this.view === 'tv') this.socket.emit('tv_join');
             this.fetchState();
           });
 
@@ -1915,6 +1972,7 @@
             this.applyPointsDefaults(data);
             this.applyPodium(data);
             this.applyStreaks(data);
+            if (data.reactions) this.reactions = data.reactions;
             if (data.state === 'revealed') {
               if (data.currentPhotoAuthorName) {
                 this.revealedAuthorName = data.currentPhotoAuthorName;
@@ -1990,6 +2048,7 @@
               this.applyPodium({ podium: { ...this.podium, step: d.step, pending: false, done: d.step >= this.podium.total, revealed: [...this.podium.revealed, d.group] }, scoresHidden: d.step < this.podium.total });
             }
           });
+          this.socket.on('reaction', (d) => this.showReaction(d));
           this.socket.on('final_result', (d) => { if (d && d.place) this.finalResult = d; });
 
           // Sync view to URL so F5 preserves the current view
@@ -2024,6 +2083,7 @@
             if (typeof data.maxUploadMB === 'number') this.maxUploadMB = data.maxUploadMB;
             this.applyPodium(data);
             this.applyStreaks(data);
+            if (data.reactions) this.reactions = data.reactions;
             this.players = data.players;
             this.ranking = this.sortRanking(data.players);
             this.gameUrl = data.session.game_url;
@@ -2466,6 +2526,17 @@
           this.autoMsg = '✓ Guardado';
           this.applyAuto(d);
           setTimeout(() => { this.autoMsg = ''; }, 2000);
+        },
+
+        fxMsg: '',
+        async saveFx(body) {
+          const res = await this.adminFetch('/api/admin/fx', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+          });
+          if (!res) return;
+          const d = await res.json().catch(() => ({}));
+          this.fxMsg = res.ok ? '✓ Guardado' : (d.error || 'Error');
+          setTimeout(() => { this.fxMsg = ''; }, 2000);
         },
 
         async saveTheme(theme) {

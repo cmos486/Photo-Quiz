@@ -189,6 +189,13 @@ db.exec(`CREATE TABLE IF NOT EXISTS gallery_links (
   snapshot TEXT NOT NULL
 )`);
 const GALLERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Emoji reactions from the phones to the TV (never stored). Only while revealing / ranking / podium.
+addColumnIfMissing('session', 'reactions_enabled', 'INTEGER DEFAULT 1');
+const REACTIONS = ['😂', '😮', '😍', '👏', '🎄'];
+const REACTION_PLAYER_MS = 1500;  // at most one reaction per player every 1.5 s
+const REACTION_GLOBAL_PER_S = 10; // and at most 10 per second to the TV, all players together
+const reactionsOpen = (session) => session.state === 'revealed' || session.state === 'finished';
+const reactionsInfo = (session) => ({ enabled: !!session.reactions_enabled, open: reactionsOpen(session), emojis: REACTIONS });
 const pointsDefaults = (session = stmts.getSession.get()) => ({
   photo: session.default_photo_points ?? POINTS.DEFAULT,
   question: session.default_question_points ?? POINTS.DEFAULT,
@@ -703,6 +710,7 @@ function statePayload(state) {
     scoresHidden: state.scoresHidden,     // final ranking under wraps (last reveal -> podium)
     podium: state.podium,                 // { step, total, revealed, done, ranking, pending } when finished
     streaks: state.streaks,               // { playerId: n } consecutive hits (n >= 2), revealed rounds only
+    reactions: reactionsInfo(state.session),
     ...autoInfo(state.session),
   };
 }
@@ -779,7 +787,7 @@ app.get('/api/state', (req, res) => {
       state.currentPhoto = p;
     }
   }
-  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), ...autoInfo(state.session) });
+  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), reactions: reactionsInfo(state.session), ...autoInfo(state.session) });
 });
 
 // ---- All routes below require admin auth ----
@@ -1258,6 +1266,16 @@ app.post('/api/admin/points-apply', requireAdmin, (req, res) => {
   res.json({ ok: true, target, points: target === 'photos' ? d.photo : d.question, changed: r.changes });
 });
 
+// --- Admin: fun settings, applied live ({ reactions?: boolean })
+app.post('/api/admin/fx', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  if (b.reactions !== undefined && typeof b.reactions !== 'boolean') return res.status(400).json({ error: 'reactions debe ser true o false' });
+  if (b.reactions !== undefined) db.prepare('UPDATE session SET reactions_enabled = ? WHERE id = 1').run(b.reactions ? 1 : 0);
+  broadcastState();
+  const s = stmts.getSession.get();
+  res.json({ ok: true, reactions: !!s.reactions_enabled });
+});
+
 // --- Admin: visual theme (cosmetic; broadcast so TV/players update without reloading)
 app.post('/api/admin/theme', requireAdmin, (req, res) => {
   const theme = req.body && req.body.theme;
@@ -1689,6 +1707,8 @@ function sendVoteStatus(socket, playerId) {
 }
 
 const connectedPlayers = new Map(); // playerId -> Set<socketId> (a player may have several tabs)
+const reactionLast = new Map();      // playerId -> ms of the last reaction accepted
+let reactionWindow = { start: 0, count: 0 }; // global reactions accepted in the current second
 
 io.on('connection', (socket) => {
   console.log(`Socket conectado: ${socket.id}`);
@@ -1794,6 +1814,28 @@ io.on('connection', (socket) => {
     const votes = stmts.getQVotes.all(q.id);
     io.emit('vote_count', { itemType: 'question', questionId: q.id, counts: {}, totalVoters: votes.length, totalPlayers: expectedVoters(votes) });
     if (session.auto_mode) autoTick();
+  }));
+
+  // The TV joins its own room: reactions only go there
+  socket.on('tv_join', safeHandler('tv_join', () => socket.join('tv')));
+
+  // Emoji reaction: joined players only, from the fixed list, in the allowed phases, within the rate limits.
+  // Anything else is dropped silently. The name is sent as plain text (the TV renders it with x-text).
+  socket.on('reaction', safeHandler('reaction', (payload) => {
+    if (!socket.playerId) return;
+    const emoji = payload && payload.emoji;
+    if (typeof emoji !== 'string' || !REACTIONS.includes(emoji)) return;
+    const session = stmts.getSession.get();
+    if (!session.reactions_enabled || !reactionsOpen(session)) return;
+    const now = Date.now();
+    if (now - (reactionLast.get(socket.playerId) || 0) < REACTION_PLAYER_MS) return;
+    if (now - reactionWindow.start >= 1000) reactionWindow = { start: now, count: 0 };
+    if (reactionWindow.count >= REACTION_GLOBAL_PER_S) return;
+    const player = db.prepare('SELECT name FROM players WHERE id = ?').get(socket.playerId);
+    if (!player) return;
+    reactionLast.set(socket.playerId, now);
+    reactionWindow.count++;
+    io.to('tv').emit('reaction', { emoji, name: player.name });
   }));
 
   socket.on('disconnect', () => {
