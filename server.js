@@ -396,6 +396,44 @@ function questionCounts(q, votes) {
   return counts;
 }
 
+// --- Per-player stats over the REVEALED rounds (streak, hits): always derived from the stored answers, so
+// they survive reconnects, reloads and player merges, and never move before a reveal. ---
+function revealedRounds(session, items) {
+  const n = session.state === 'playing' ? session.current_photo_index
+    : session.state === 'revealed' ? session.current_photo_index + 1
+    : session.state === 'finished' ? (session.played_items || 0) : 0;
+  return items.slice(0, n);
+}
+function playerStats(session = stmts.getSession.get(), items = getItems(session)) {
+  const rounds = revealedRounds(session, items);
+  const hits = new Map(); // itemKey -> Set(playerId) of correct answers
+  const add = (k, pid) => { if (!hits.has(k)) hits.set(k, new Set()); hits.get(k).add(pid); };
+  for (const v of db.prepare('SELECT player_id, photo_id FROM votes WHERE is_correct = 1').all()) add(`photo:${v.photo_id}`, v.player_id);
+  for (const v of db.prepare('SELECT player_id, question_id FROM question_votes WHERE is_correct = 1').all()) add(`question:${v.question_id}`, v.player_id);
+  const byPlayer = {};
+  for (const p of stmts.getPlayers.all()) {
+    const st = { streak: 0, maxStreak: 0, correct: 0, photoCorrect: 0, questionCorrect: 0 };
+    for (const it of rounds) {
+      if (hits.get(itemKey(it))?.has(p.id)) { // a miss or no answer breaks the streak
+        st.streak++; st.correct++;
+        st.maxStreak = Math.max(st.maxStreak, st.streak);
+        if (it.type === 'photo') st.photoCorrect++; else st.questionCorrect++;
+      } else st.streak = 0;
+    }
+    byPlayer[p.id] = st;
+  }
+  return {
+    byPlayer,
+    rounds: rounds.length,
+    photoRounds: rounds.filter(it => it.type === 'photo').length,
+    questionRounds: rounds.filter(it => it.type === 'question').length,
+  };
+}
+// Streaks shown next to the names (from 2 consecutive hits on)
+function visibleStreaks(stats) {
+  return Object.fromEntries(Object.entries(stats.byPlayer).filter(([, st]) => st.streak >= 2).map(([id, st]) => [id, st.streak]));
+}
+
 // --- Final podium (step by step, no spoilers) ---
 // Players are grouped by score (ties share a step). Places are dense: 1st, 2nd and 3rd step = the three
 // highest distinct scores. Steps are revealed 3rd -> 2nd -> 1st; until the 1st is revealed nobody gets the
@@ -581,6 +619,7 @@ function getFullState() {
   return {
     scoresHidden: hidden,
     podium: podiumInfo(session),
+    streaks: visibleStreaks(playerStats(session, items)),
     session: publicSession,
     mode: session.mode || 'photos',
     itemType: item ? item.type : null,
@@ -651,6 +690,7 @@ function statePayload(state) {
     musicUrl: musicUrl(state.session.theme || 'none'),
     scoresHidden: state.scoresHidden,     // final ranking under wraps (last reveal -> podium)
     podium: state.podium,                 // { step, total, revealed, done, ranking, pending } when finished
+    streaks: state.streaks,               // { playerId: n } consecutive hits (n >= 2), revealed rounds only
     ...autoInfo(state.session),
   };
 }
