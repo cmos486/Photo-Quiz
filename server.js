@@ -174,6 +174,10 @@ addColumnIfMissing('session', 'photo_points', "TEXT DEFAULT ''");      // {photo
 // settings they live in the session row, which reset, purge and auto-purge update but never delete.
 addColumnIfMissing('session', 'default_photo_points', `INTEGER DEFAULT ${POINTS.DEFAULT}`);
 addColumnIfMissing('session', 'default_question_points', `INTEGER DEFAULT ${POINTS.DEFAULT}`);
+// Final podium: steps revealed so far (0 = none; total+1 = full ranking shown) and rounds actually played
+// when the game finished (an early finish while playing doesn't count the unrevealed round).
+addColumnIfMissing('session', 'podium_step', 'INTEGER DEFAULT 0');
+addColumnIfMissing('session', 'played_items', 'INTEGER DEFAULT 0');
 const pointsDefaults = (session = stmts.getSession.get()) => ({
   photo: session.default_photo_points ?? POINTS.DEFAULT,
   question: session.default_question_points ?? POINTS.DEFAULT,
@@ -276,7 +280,7 @@ function purgeAllData(includeHistory = false) {
     db.prepare('DELETE FROM authors').run();
     db.prepare('DELETE FROM players').run();
     db.prepare('DELETE FROM player_aliases').run();
-    db.prepare("UPDATE session SET state = ?, current_photo_index = 0, mode = 'photos', item_sequence = '' WHERE id = 1").run('lobby');
+    db.prepare("UPDATE session SET state = ?, current_photo_index = 0, mode = 'photos', item_sequence = '', podium_step = 0, played_items = 0 WHERE id = 1").run('lobby');
     if (includeHistory) {
       db.prepare('DELETE FROM game_history_players').run();
       db.prepare('DELETE FROM game_history').run();
@@ -342,7 +346,7 @@ const stmts = {
   hasVoted: db.prepare('SELECT id FROM votes WHERE player_id = ? AND photo_id = ?'),
   deleteAllVotes: db.prepare('DELETE FROM votes'),
 
-  resetSession: db.prepare("UPDATE session SET state = ?, current_photo_index = 0, mode = 'photos', item_sequence = '', speed_mode = 0, round_started_at = 0, photo_points = '' WHERE id = 1"),
+  resetSession: db.prepare("UPDATE session SET state = ?, current_photo_index = 0, mode = 'photos', item_sequence = '', speed_mode = 0, round_started_at = 0, photo_points = '', podium_step = 0, played_items = 0 WHERE id = 1"),
   deleteAllPhotos: db.prepare('DELETE FROM photos'),
   deleteAllAuthors: db.prepare('DELETE FROM authors'),
 
@@ -391,6 +395,43 @@ function questionCounts(q, votes) {
   for (const v of votes) if (counts[v.option_index] !== undefined) counts[v.option_index]++;
   return counts;
 }
+
+// --- Final podium (step by step, no spoilers) ---
+// Players are grouped by score (ties share a step). Places are dense: 1st, 2nd and 3rd step = the three
+// highest distinct scores. Steps are revealed 3rd -> 2nd -> 1st; until the 1st is revealed nobody gets the
+// scores (sockets and /api/state alike), and the steps not yet revealed are never sent.
+const PODIUM_DRUMROLL_MS = 1500; // drumroll on the TV between "next place" and the place itself
+function podiumGroups() {
+  const groups = [];
+  for (const p of stmts.getPlayers.all()) { // score DESC
+    const g = groups[groups.length - 1];
+    if (g && g.score === p.score) g.players.push({ id: p.id, name: p.name });
+    else groups.push({ place: groups.length + 1, score: p.score, players: [{ id: p.id, name: p.name }] });
+  }
+  return groups;
+}
+const podiumTotal = (groups = podiumGroups()) => Math.min(3, groups.length);
+function podiumInfo(session) {
+  if (session.state !== 'finished') return null;
+  const groups = podiumGroups();
+  const total = podiumTotal(groups);
+  const step = Math.min(session.podium_step || 0, total + 1);
+  return {
+    step, total,
+    revealed: groups.slice(0, total).filter(g => g.place > total - step),
+    done: step >= total,        // 1st place revealed: scores are public again
+    ranking: step > total,      // the full final ranking is on screen
+    pending: !!podiumPending,   // drumroll in progress
+  };
+}
+// Scores are hidden from the last round's reveal until the 1st place is revealed: that ranking IS the result
+function scoresHidden(session, items) {
+  if (session.state === 'finished') return (session.podium_step || 0) < podiumTotal();
+  if (session.state === 'revealed') return session.current_photo_index >= (items || getItems(session)).length - 1;
+  return false;
+}
+const hideScores = (players) => players.map(({ score, ...p }) => p).sort((a, b) => a.name.localeCompare(b.name));
+let podiumPending = null; // timer of the step being announced (drumroll)
 
 // --- Express + Socket.io ---
 const app = express();
@@ -536,7 +577,10 @@ function getFullState() {
   }
 
   const { item_sequence, ...publicSession } = session; // the sequence holds the answers: never sent
+  const hidden = scoresHidden(session, items);
   return {
+    scoresHidden: hidden,
+    podium: podiumInfo(session),
     session: publicSession,
     mode: session.mode || 'photos',
     itemType: item ? item.type : null,
@@ -553,7 +597,7 @@ function getFullState() {
       ...p,
       url: `/photos/${p.filename}`,
     })),
-    players,
+    players: hidden ? hideScores(players) : players,
     currentPhoto: currentPhoto ? {
       ...currentPhoto,
       url: `/photos/${currentPhoto.filename}`,
@@ -605,6 +649,8 @@ function statePayload(state) {
     pointsDefaults: pointsDefaults(state.session),
     theme: state.session.theme || 'none',
     musicUrl: musicUrl(state.session.theme || 'none'),
+    scoresHidden: state.scoresHidden,     // final ranking under wraps (last reveal -> podium)
+    podium: state.podium,                 // { step, total, revealed, done, ranking, pending } when finished
     ...autoInfo(state.session),
   };
 }
@@ -859,7 +905,7 @@ app.post('/api/game/start', requireAdmin, (req, res) => {
   db.prepare('DELETE FROM question_votes').run();
 
   stmts.updatePhotoIndex.run(0);
-  db.prepare('UPDATE session SET archived = 0 WHERE id = 1').run();
+  db.prepare('UPDATE session SET archived = 0, podium_step = 0, played_items = 0 WHERE id = 1').run();
   stmts.updateState.run('playing');
   markRoundStart();
   autoTick();
@@ -898,7 +944,8 @@ function doReveal() {
   });
   updatePoints();
 
-  const ranking = stmts.getPlayers.all();
+  const hidden = scoresHidden(stmts.getSession.get());
+  const ranking = hidden ? null : stmts.getPlayers.all();
 
   // Send individual results to each voter
   for (const vote of votes) {
@@ -917,6 +964,7 @@ function doReveal() {
     authorId: currentPhoto.author_id,
     authorName: author ? author.name : 'Desconocido',
     ranking,
+    scoresHidden: hidden,
     roundPoints: item.points,
     roundAwards: awards,
   });
@@ -940,7 +988,8 @@ function doRevealQuestion(item, session) {
       if (pts) stmts.updatePlayerScore.run(pts, vote.player_id);
     }
   })();
-  const ranking = stmts.getPlayers.all();
+  const hidden = scoresHidden(stmts.getSession.get());
+  const ranking = hidden ? null : stmts.getPlayers.all();
   const correctText = q.options[q.correctIndex];
   for (const vote of votes) {
     const correct = vote.option_index === q.correctIndex;
@@ -951,7 +1000,7 @@ function doRevealQuestion(item, session) {
   }
   io.emit('revealed', {
     itemType: 'question', questionId: q.id, correctIndex: q.correctIndex, correctText,
-    counts: questionCounts(q, votes), ranking, roundPoints: item.points, roundAwards: awards,
+    counts: questionCounts(q, votes), ranking, scoresHidden: hidden, roundPoints: item.points, roundAwards: awards,
   });
   autoTick();
   broadcastState();
@@ -984,15 +1033,73 @@ app.post('/api/game/next', requireAdmin, (req, res) => sendResult(res, doNext())
 function doFinish() {
   const current = stmts.getSession.get();
   if (current.state === 'lobby') return { status: 400, error: 'No hay partida en curso' };
-  if (current.state !== 'finished') archiveGame();
-  stmts.updateState.run('finished');
-  autoTick(); // clears any pending automatic timer
-  const ranking = stmts.getPlayers.all();
-  io.emit('game_finished', { ranking });
+  if (current.state !== 'finished') {
+    const played = current.state === 'revealed' ? current.current_photo_index + 1 : current.current_photo_index;
+    db.prepare('UPDATE session SET state = ?, podium_step = 0, played_items = ? WHERE id = 1').run('finished', played);
+  }
+  // The game is archived when the 1st place is revealed (or now if there is no podium): the history
+  // would otherwise show the final ranking before the podium does
+  if (podiumTotal() === 0) archiveGame();
+  autoTick(); // clears the round timers; in automatic mode, schedules the first podium step
+  io.emit('game_finished', {}); // no ranking: the podium reveals it step by step
   broadcastState();
-  return { ok: true, ranking };
+  return { ok: true };
 }
 app.post('/api/game/finish', requireAdmin, (req, res) => sendResult(res, doFinish()));
+
+// Next podium step: announce (drumroll), then reveal one place after PODIUM_DRUMROLL_MS. After the 1st
+// place, one more step shows the full ranking. A click during the drumroll is ignored (double click).
+function doPodium() {
+  const s = stmts.getSession.get();
+  if (s.state !== 'finished') return { status: 400, error: 'La partida no ha terminado' };
+  if (podiumPending) return { ok: true, pending: true };
+  const total = podiumTotal();
+  const cur = s.podium_step || 0;
+  if (cur > total) return { status: 400, error: 'El podio ya está completo' };
+  clearAutoTimer();
+  if (cur === total) { // full ranking: no suspense needed
+    db.prepare('UPDATE session SET podium_step = ? WHERE id = 1').run(total + 1);
+    autoTick();
+    broadcastState();
+    return { ok: true, step: total + 1, ranking: true };
+  }
+  const step = cur + 1;
+  const place = total - step + 1;
+  io.emit('podium_drumroll', { step, total, place });
+  podiumPending = setTimeout(() => {
+    podiumPending = null;
+    try {
+      const now = stmts.getSession.get();
+      if (now.state !== 'finished' || (now.podium_step || 0) !== cur) return; // reset/purged meanwhile
+      db.prepare('UPDATE session SET podium_step = ? WHERE id = 1').run(step);
+      const group = podiumGroups()[place - 1] || null;
+      io.emit('podium_step', { step, total, place, group }); // only the place just revealed
+      if (step >= total) {
+        archiveGame();
+        for (const pid of connectedPlayers.keys()) sendFinalResult(io.to(`player:${pid}`), pid);
+      }
+      autoTick();
+      broadcastState();
+    } catch (err) { console.error('[Podium]', err.message); }
+  }, PODIUM_DRUMROLL_MS);
+  broadcastState();
+  return { ok: true, step, place };
+}
+app.post('/api/game/podium', requireAdmin, (req, res) => sendResult(res, doPodium()));
+
+// A player's final result, once the 1st place is out (to their own sockets only)
+function finalResult(playerId) {
+  const s = stmts.getSession.get();
+  if (s.state !== 'finished' || (s.podium_step || 0) < podiumTotal()) return null;
+  const groups = podiumGroups();
+  const g = groups.find(gr => gr.players.some(p => p.id === playerId));
+  if (!g) return null;
+  return { place: g.place, score: g.score, podium: g.place <= podiumTotal(groups) };
+}
+function sendFinalResult(target, playerId) {
+  const r = finalResult(playerId);
+  if (r) target.emit('final_result', r);
+}
 
 // Reset game
 app.post('/api/game/reset', requireAdmin, (req, res) => {
@@ -1220,7 +1327,8 @@ app.post('/api/admin/players/merge', requireAdmin, (req, res) => {
   autoTick(); // merged votes can complete "everyone voted"
   console.log(`[Merge] ${unique.length} player(s) merged into ${result.target.name}: ${result.movedVotes} votes moved, ${result.droppedVotes} duplicate(s) dropped`);
   broadcastState();
-  res.json({ ok: true, player: result.target, movedVotes: result.movedVotes, droppedVotes: result.droppedVotes });
+  const player = scoresHidden(stmts.getSession.get()) ? { id: result.target.id, name: result.target.name } : result.target;
+  res.json({ ok: true, player, movedVotes: result.movedVotes, droppedVotes: result.droppedVotes });
 });
 
 // --- Admin: question batches (kept across games; reset and purge never delete them) ---
@@ -1361,6 +1469,17 @@ function autoInfo(session) {
 }
 function autoTick() {
   const session = stmts.getSession.get();
+  if (session.auto_mode && session.state === 'finished') {
+    // Podium: one place every auto_delay_s, from the 3rd to the 1st (the full ranking stays manual)
+    const step = session.podium_step || 0;
+    if (podiumPending || step >= podiumTotal()) { clearAutoTimer(); return; }
+    setAutoTimer(`podium:${step}`, session.auto_delay_s * 1000, () => {
+      const s = stmts.getSession.get();
+      if (!s.auto_mode || s.state !== 'finished' || (s.podium_step || 0) !== step) return autoTick();
+      doPodium();
+    });
+    return;
+  }
   if (!session.auto_mode || (session.state !== 'playing' && session.state !== 'revealed')) { clearAutoTimer(); return; }
   const items = getItems(session);
   const photo = items[session.current_photo_index]; // current item (photo or question)
@@ -1464,6 +1583,7 @@ io.on('connection', (socket) => {
     socket.emit('joined', { playerId: finalId, name: finalName });
 
     sendVoteStatus(socket, finalId);
+    sendFinalResult(socket, finalId);
     autoTick();
     broadcastState();
   }));

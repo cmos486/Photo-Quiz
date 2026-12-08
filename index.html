@@ -21,6 +21,17 @@
     .pulse-anim { animation: pulse 0.5s ease-in-out; }
     .bar-transition { transition: width 0.5s ease-out; }
     .photo-reveal { animation: fadeInUp 0.8s ease-out; }
+    /* Podio final: el escalón sube al revelarse; redoble = tiembla; confeti en el 1º */
+    .pq-podium-step { transition: height 1.2s cubic-bezier(.2, 1.4, .4, 1), filter .4s; }
+    .pq-podium-step:not(.is-up) { filter: saturate(.25) brightness(.7); }
+    .pq-podium-step.is-drum { animation: pqShake .12s linear infinite; }
+    @keyframes pqShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px) rotate(-1deg); } 75% { transform: translateX(4px) rotate(1deg); } }
+    .pq-podium-names { animation: fadeInUp .7s ease-out .5s both; }
+    .pq-place-pop { animation: pqPop .6s cubic-bezier(.2, 1.6, .4, 1); }
+    @keyframes pqPop { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    .pq-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 60; overflow: hidden; }
+    .pq-confetti i { position: absolute; top: -20px; width: 10px; height: 16px; border-radius: 2px; animation: pqFall linear forwards; }
+    @keyframes pqFall { to { transform: translateY(110vh) rotate(900deg); } }
 
     /* ===== Temáticas v2 (cosméticas). Todo cuelga de .pq-root[data-theme="halloween"|"navidad"]:
        con "none" no aplica ninguna regla (aspecto original). Tokens por tema y vista + clases pq-*.
@@ -273,7 +284,7 @@
                x-text="roundLabel + ' ' + (currentPhotoIndex + 1) + ' / ' + totalPhotos"></div>
           <div x-show="gameState === 'revealed' && autoMode === 'auto' && autoPending && autoPending.action === 'next'"
                class="absolute top-4 left-1/2 -translate-x-1/2 text-white text-lg bg-black/60 px-4 py-1 rounded-full"
-               x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : 'Siguiente ronda en ') + autoSecondsLeft + ' s'"></div>
+               x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Podio en ' : 'Siguiente ronda en ') + autoSecondsLeft + ' s'"></div>
           <div class="flex-1 flex flex-col items-center justify-center max-w-6xl w-full mx-auto">
             <div x-show="roundPoints" data-testid="points-badge" class="pq-points-badge mb-6 bg-amber-400 text-gray-950 font-extrabold rounded-2xl shadow-2xl px-6 py-2 text-4xl tracking-wide" x-text="pointsBadge"></div>
             <h2 class="text-5xl font-bold text-center leading-tight mb-10 pq-title" x-text="question.text"></h2>
@@ -291,8 +302,9 @@
               <span x-text="totalVoters"></span>/<span x-text="totalPlayers"></span> respuestas
             </div>
           </div>
-          <!-- Ranking tras revelar -->
-          <div x-show="gameState === 'revealed'" class="bg-gray-900 px-6 py-4 rounded-xl pq-panel">
+          <!-- Ranking tras revelar (oculto en la última ronda: lo revela el podio) -->
+          <div x-show="gameState === 'revealed' && scoresHidden" data-testid="tv-ranking-hidden" class="bg-gray-900 px-6 py-6 rounded-xl pq-panel text-center text-3xl font-bold pq-title">🏆 El ranking final, en el podio…</div>
+          <div x-show="gameState === 'revealed' && !scoresHidden" class="bg-gray-900 px-6 py-4 rounded-xl pq-panel">
             <div class="max-w-4xl mx-auto">
               <h3 class="text-center text-lg font-bold mb-3 pq-title">Ranking</h3>
               <div class="grid gap-2" :style="'grid-template-columns: repeat(' + Math.min(ranking.length, 5) + ', 1fr)'">
@@ -360,13 +372,14 @@
             </div>
             <div x-show="autoMode === 'auto' && autoPending && autoPending.action === 'next'"
                  class="absolute top-4 left-1/2 -translate-x-1/2 text-white text-lg bg-black/60 px-4 py-1 rounded-full"
-                 x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : (mode === 'photos' ? 'Siguiente foto en ' : 'Siguiente ronda en ')) + autoSecondsLeft + ' s'"></div>
+                 x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Podio en ' : (mode === 'photos' ? 'Siguiente foto en ' : 'Siguiente ronda en ')) + autoSecondsLeft + ' s'"></div>
             <div class="absolute bottom-6 left-1/2 -translate-x-1/2 bg-gradient-to-r from-amber-500 to-orange-500 px-8 py-3 rounded-2xl photo-reveal shadow-2xl pq-reveal">
               <div class="text-2xl font-bold text-center" x-text="'📸 ' + revealedAuthorName + (theme !== 'none' ? ' ' + themeEmojis[0] : '')"></div>
             </div>
           </div>
-          <!-- Ranking at bottom -->
-          <div class="bg-gray-900 px-6 py-4 pq-panel">
+          <!-- Ranking at bottom (oculto en la última ronda: lo revela el podio) -->
+          <div x-show="scoresHidden" data-testid="tv-ranking-hidden" class="bg-gray-900 px-6 py-6 pq-panel text-center text-3xl font-bold pq-title">🏆 El ranking final, en el podio…</div>
+          <div x-show="!scoresHidden" class="bg-gray-900 px-6 py-4 pq-panel">
             <div class="max-w-4xl mx-auto">
               <h3 class="text-center text-lg font-bold mb-3 pq-title">Ranking</h3>
               <div class="grid gap-2" :style="'grid-template-columns: repeat(' + Math.min(ranking.length, 5) + ', 1fr)'">
@@ -385,8 +398,37 @@
         </div>
       </template>
 
-      <!-- TV: Finished -->
-      <template x-if="gameState === 'finished'">
+      <!-- TV: Podio final paso a paso (3º, 2º, 1º). Solo se pintan los puestos ya revelados. -->
+      <template x-if="gameState === 'finished' && showPodium">
+        <div class="flex flex-col items-center min-h-screen px-8 pt-10 relative" data-testid="tv-podium">
+          <h1 class="text-6xl font-bold mb-2 pq-title">🏆 Podio<span x-show="theme !== 'none'" x-text="' ' + themeEmojis[0]"></span></h1>
+          <p class="text-gray-400 text-2xl h-9" x-text="podium.pending ? '🥁 …' : (autoMode === 'auto' && autoPending && autoPending.action === 'podium' ? 'Siguiente puesto en ' + autoSecondsLeft + ' s' : '')"></p>
+          <div class="flex items-end justify-center gap-6 w-full max-w-5xl flex-1">
+            <template x-for="place in podiumOrder" :key="place">
+              <div class="flex flex-col items-center justify-end flex-1 min-w-0" :data-testid="'podium-step-' + place">
+                <div class="text-center mb-3 w-full">
+                  <template x-if="podiumGroup(place)">
+                    <div class="pq-podium-names" data-testid="podium-names">
+                      <template x-for="pl in podiumGroup(place).players" :key="pl.id">
+                        <div class="text-3xl font-bold truncate" x-text="pl.name"></div>
+                      </template>
+                      <div class="text-2xl text-amber-400 font-bold" x-text="podiumGroup(place).score + ' pts'"></div>
+                    </div>
+                  </template>
+                </div>
+                <div class="pq-podium-step w-full rounded-t-2xl flex items-start justify-center pt-5 text-7xl font-extrabold text-white shadow-2xl"
+                     :class="{ 'is-up': !!podiumGroup(place), 'is-drum': podium.pending && podiumDrum === place }"
+                     :style="'height:' + podiumHeight(place) + ';background:' + podiumColors[place]">
+                  <span x-text="podiumGroup(place) ? ['', '🥇', '🥈', '🥉'][place] : '?'"></span>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+
+      <!-- TV: Finished (ranking completo, tras el podio) -->
+      <template x-if="gameState === 'finished' && !showPodium">
         <div class="flex flex-col items-center justify-center min-h-screen p-8">
           <h1 class="text-5xl font-bold mb-8 fade-in-up pq-title">🏆 Resultados Finales<span x-show="theme !== 'none'" x-text="' ' + themeEmojis[0] + themeEmojis[1]"></span></h1>
           <div class="w-full max-w-lg space-y-4">
@@ -545,7 +587,7 @@
               <div class="flex items-center gap-2 bg-green-50 px-3 py-1 rounded-full text-sm border border-green-200">
                 <span class="w-2 h-2 rounded-full bg-green-400"></span>
                 <span x-text="p.name"></span>
-                <span class="text-gray-400" x-text="p.score + 'pts'"></span>
+                <span class="text-gray-400" x-show="p.score !== undefined" x-text="p.score + 'pts'"></span>
               </div>
             </template>
             <div x-show="onlinePlayers.length === 0" class="text-gray-400 text-sm">Ningún jugador conectado</div>
@@ -572,7 +614,7 @@
                   </label>
                   <span class="w-2 h-2 rounded-full" :class="onlinePlayers.includes(p.id) ? 'bg-green-400' : 'bg-gray-300'"></span>
                   <span class="flex-1" x-text="p.name"></span>
-                  <span class="text-gray-400" x-text="p.score + ' pts'"></span>
+                  <span class="text-gray-400" x-show="p.score !== undefined" x-text="p.score + ' pts'"></span>
                 </div>
               </template>
             </div>
@@ -658,8 +700,9 @@
             <p x-show="speedWindowError" class="text-sm text-red-600" x-text="speedWindowError"></p>
           </div>
           <p x-show="autoMode === 'auto' && autoPending" class="text-sm text-amber-700 mb-2"
-             x-text="autoPending && autoPending.action === 'next'
-               ? (currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : (mode === 'photos' ? 'Siguiente foto en ' : 'Siguiente ronda en ')) + autoSecondsLeft + ' s'
+             x-text="autoPending && autoPending.action === 'podium' ? 'Siguiente puesto del podio en ' + autoSecondsLeft + ' s'
+               : autoPending && autoPending.action === 'next'
+               ? (currentPhotoIndex >= totalPhotos - 1 ? 'Podio en ' : (mode === 'photos' ? 'Siguiente foto en ' : 'Siguiente ronda en ')) + autoSecondsLeft + ' s'
                : 'Revelará al votar todos los conectados (máximo ' + autoSecondsLeft + ' s)'"></p>
           <div class="flex flex-wrap gap-2">
             <button @click="startGame()" x-show="gameState === 'lobby'"
@@ -683,12 +726,24 @@
                     class="bg-gray-500 text-white px-4 py-2 rounded-lg text-sm hover:bg-gray-600">
               Terminar Anticipado
             </button>
+            <button @click="gameAction('podium')" x-show="gameState === 'finished' && podium && podium.step < podium.total" :disabled="roundActionLock || (podium && podium.pending)"
+                    data-testid="podium-next"
+                    class="bg-amber-500 text-white px-6 py-2 rounded-lg font-medium hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed">
+              🥁 Revelar siguiente puesto
+            </button>
+            <button @click="gameAction('podium')" x-show="gameState === 'finished' && podium && podium.total > 0 && podium.step === podium.total" :disabled="roundActionLock"
+                    data-testid="podium-ranking"
+                    class="bg-indigo-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed">
+              📋 Ver ranking completo
+            </button>
             <button @click="if(confirm('¿Resetear el juego? Se perderán puntuaciones y votos.')) gameAction('reset')" :disabled="roundActionLock"
                     x-show="gameState !== 'lobby'"
                     class="bg-red-500 text-white px-4 py-2 rounded-lg text-sm hover:bg-red-600">
               🔄 Resetear
             </button>
           </div>
+          <p x-show="gameState === 'finished' && podium && podium.total > 0" class="mt-3 text-sm text-gray-500" data-testid="admin-podium-status"
+             x-text="podium ? (podium.ranking ? 'Podio terminado: ranking completo en la TV' : 'Podio: ' + podium.step + ' de ' + podium.total + ' puestos revelados' + (podium.pending ? ' (redoble…)' : '')) : ''"></p>
           <div x-show="gameState === 'playing' || gameState === 'revealed'" class="mt-3 text-sm text-gray-500">
             <span x-text="roundLabel"></span> <span x-text="currentPhotoIndex + 1"></span> de <span x-text="totalPhotos"></span>
             — <span x-text="totalVoters"></span>/<span x-text="totalPlayers"></span> <span x-text="itemType === 'question' ? 'respuestas recibidas' : 'votos recibidos'"></span>
@@ -704,7 +759,8 @@
         <!-- Ranking during game -->
         <div class="bg-white rounded-xl shadow p-4" x-show="gameState !== 'lobby'">
           <h2 class="font-bold text-gray-700 mb-3">Ranking</h2>
-          <div class="space-y-1">
+          <p x-show="scoresHidden" class="text-sm text-gray-500" data-testid="admin-ranking-hidden">🤫 Oculto hasta que el podio revele el 1º (nadie recibe las puntuaciones antes).</p>
+          <div class="space-y-1" x-show="!scoresHidden">
             <template x-for="(p, i) in ranking" :key="p.id">
               <div class="flex items-center gap-2 py-1 text-sm">
                 <span class="w-6 text-center font-bold" x-text="i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1)"></span>
@@ -1207,8 +1263,9 @@
               </div>
             </template>
 
-            <!-- Mini ranking -->
-            <div class="mt-6 bg-white rounded-xl p-4 sm:p-6 text-left pq-card">
+            <!-- Mini ranking (en la última ronda lo revela el podio) -->
+            <p x-show="scoresHidden" class="mt-6 text-gray-500 sm:text-lg" data-testid="player-ranking-hidden">🏆 El ranking final se verá en el podio. ¡Mira la pantalla!</p>
+            <div x-show="!scoresHidden" class="mt-6 bg-white rounded-xl p-4 sm:p-6 text-left pq-card">
               <h3 class="font-bold text-gray-700 text-sm sm:text-base mb-2">Ranking</h3>
               <template x-for="(p, i) in ranking" :key="p.id">
                 <div class="flex items-center gap-2 py-1 sm:py-2 text-sm sm:text-base" :class="p.id === playerId ? 'font-bold text-indigo-700' : ''">
@@ -1220,8 +1277,17 @@
             </div>
           </div>
 
-          <!-- Finished -->
-          <div x-show="gameState === 'finished'" class="py-8 sm:py-12">
+          <!-- Finished: mientras se revela el podio, solo el puesto propio cuando sale su escalón -->
+          <div x-show="gameState === 'finished' && podium && podium.total > 0 && !podium.done" class="py-8 sm:py-12 text-center" data-testid="player-podium-wait">
+            <div class="text-6xl mb-3">🥁</div>
+            <p class="text-2xl sm:text-3xl font-bold text-gray-800 pq-title">¡Mira la pantalla!</p>
+            <p class="text-gray-500 sm:text-lg mt-1">Se está revelando el podio…</p>
+            <template x-if="myPlace">
+              <p class="pq-place-pop mt-6 text-4xl font-extrabold text-amber-600" data-testid="player-place" x-text="'Has quedado ' + myPlace + 'º ' + ['', '🥇', '🥈', '🥉'][myPlace]"></p>
+            </template>
+          </div>
+          <div x-show="gameState === 'finished' && !(podium && podium.total > 0 && !podium.done)" class="py-8 sm:py-12">
+            <p x-show="myPlace" class="pq-place-pop text-center text-3xl sm:text-4xl font-extrabold text-amber-600 mb-4" data-testid="player-final-place" x-text="'Has quedado ' + myPlace + 'º ' + (['', '🥇', '🥈', '🥉'][myPlace] || '')"></p>
             <h2 class="text-2xl sm:text-3xl font-bold text-center mb-6">🏆 Resultados Finales</h2>
             <div class="space-y-2 sm:space-y-3">
               <template x-for="(p, i) in ranking" :key="p.id">
@@ -1424,6 +1490,12 @@
         question: null,         // { id, text, options } (sin la respuesta)
         questionReveal: null,   // { correctIndex, counts } solo tras revelar
         optionLetters: ['A', 'B', 'C', 'D'],
+        // Podio final: lo que el servidor ya ha revelado ({ step, total, revealed, done, ranking, pending })
+        podium: null,
+        scoresHidden: false,    // la última ronda y el podio ocultan las puntuaciones hasta el 1º
+        podiumDrum: null,       // puesto que suena con redoble
+        finalResult: null,      // { place, score } propio, cuando sale el 1º
+        podiumColors: { 1: 'linear-gradient(#f7c948, #c9952b)', 2: 'linear-gradient(#d9dee5, #9aa4b1)', 3: 'linear-gradient(#e0a06a, #a8652e)' },
         optionColors: ['#e21b3c', '#1368ce', '#d89e00', '#26890c'],
 
         // Admin auth
@@ -1551,6 +1623,54 @@
           this.autoPending = d.autoPending ? { action: d.autoPending.action, deadline: Date.now() + d.autoPending.inMs } : null;
         },
 
+        get showPodium() {
+          return !!(this.podium && !this.podium.ranking && this.podium.total > 0);
+        },
+        get podiumOrder() {
+          return [2, 1, 3].filter(p => this.podium && p <= this.podium.total);
+        },
+        podiumGroup(place) {
+          return (this.podium && this.podium.revealed || []).find(g => g.place === place) || null;
+        },
+        podiumHeight(place) {
+          return this.podiumGroup(place) ? ({ 1: '22rem', 2: '16rem', 3: '12rem' })[place] : '7rem';
+        },
+        // Puesto propio: el escalón revelado en el que estoy o, tras el 1º, el que manda el servidor
+        get myPlace() {
+          const g = (this.podium && this.podium.revealed || []).find(gr => gr.players.some(p => p.id === this.playerId));
+          return g ? g.place : (this.finalResult ? this.finalResult.place : null);
+        },
+        applyPodium(d) {
+          if (!d || !('podium' in d)) return;
+          const prev = this.podium;
+          this.podium = d.podium || null;
+          this.scoresHidden = !!d.scoresHidden;
+          if (!this.podium) { this.finalResult = null; this.podiumDrum = null; }
+          else if (!this.podium.pending) this.podiumDrum = null;
+          if (this.podium && this.podium.revealed.some(g => g.place === 1) && !(prev && prev.revealed.some(g => g.place === 1))) this.celebrate();
+        },
+        sortRanking(list) {
+          return this.scoresHidden ? [...list] : [...list].sort((a, b) => b.score - a.score);
+        },
+        // Confeti en la TV al revelar el 1º (DOM + CSS; respeta reducir movimiento)
+        celebrate() {
+          if (this.view !== 'tv' || !document.body) return;
+          if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+          const box = document.createElement('div');
+          box.className = 'pq-confetti';
+          box.setAttribute('aria-hidden', 'true');
+          const colors = ['#f7c948', '#e21b3c', '#1368ce', '#26890c', '#ffffff', '#ff7b1c'];
+          for (let i = 0; i < 140; i++) {
+            const c = document.createElement('i');
+            c.style.left = Math.random() * 100 + 'vw';
+            c.style.background = colors[i % colors.length];
+            c.style.animationDuration = (2.5 + Math.random() * 2.5) + 's';
+            c.style.animationDelay = Math.random() * 1.2 + 's';
+            box.appendChild(c);
+          }
+          document.body.appendChild(box);
+          setTimeout(() => box.remove(), 6500);
+        },
         get roundLabel() {
           return this.mode === 'photos' ? 'Foto' : 'Ronda';
         },
@@ -1716,6 +1836,7 @@
             if ('musicUrl' in data) this.setMusicUrl(data.musicUrl);
             this.applyAuto(data);
             this.applyPointsDefaults(data);
+            this.applyPodium(data);
             if (data.state === 'revealed') {
               if (data.currentPhotoAuthorName) {
                 this.revealedAuthorName = data.currentPhotoAuthorName;
@@ -1753,7 +1874,7 @@
 
           this.socket.on('players_update', (data) => {
             this.players = data.players;
-            this.ranking = [...data.players].sort((a, b) => b.score - a.score);
+            this.ranking = this.sortRanking(data.players);
           });
 
           this.socket.on('players_online', (data) => {
@@ -1769,7 +1890,8 @@
           this.socket.on('revealed', (data) => {
             if (data.itemType === 'question') this.questionReveal = { correctIndex: data.correctIndex, counts: data.counts };
             else this.revealedAuthorName = data.authorName;
-            this.ranking = data.ranking.sort((a, b) => b.score - a.score);
+            if ('scoresHidden' in data) this.scoresHidden = !!data.scoresHidden;
+            if (data.ranking) this.ranking = this.sortRanking(data.ranking);
             if (data.roundAwards) this.roundAwards = data.roundAwards;
           });
 
@@ -1777,9 +1899,20 @@
             this.lastVoteResult = data;
           });
 
-          this.socket.on('game_finished', (data) => {
-            this.ranking = data.ranking.sort((a, b) => b.score - a.score);
+          // Fin de partida: sin ranking (lo revela el podio, paso a paso)
+          this.socket.on('game_finished', () => { this.scoresHidden = true; });
+          this.socket.on('podium_drumroll', (d) => {
+            if (!d) return;
+            this.podiumDrum = d.place;
+            if (this.podium) this.podium = { ...this.podium, pending: true };
           });
+          this.socket.on('podium_step', (d) => {
+            if (!d || !this.podium || !d.group) return;
+            if (!this.podium.revealed.some(g => g.place === d.place)) {
+              this.applyPodium({ podium: { ...this.podium, step: d.step, pending: false, done: d.step >= this.podium.total, revealed: [...this.podium.revealed, d.group] }, scoresHidden: d.step < this.podium.total });
+            }
+          });
+          this.socket.on('final_result', (d) => { if (d && d.place) this.finalResult = d; });
 
           // Sync view to URL so F5 preserves the current view
           this.$watch('view', (v) => {
@@ -1811,8 +1944,9 @@
             this.authors = data.authors;
             this.photos = data.photos;
             if (typeof data.maxUploadMB === 'number') this.maxUploadMB = data.maxUploadMB;
+            this.applyPodium(data);
             this.players = data.players;
-            this.ranking = [...data.players].sort((a, b) => b.score - a.score);
+            this.ranking = this.sortRanking(data.players);
             this.gameUrl = data.session.game_url;
             this.applyAuto(data);
             this.applyPointsDefaults(data);
@@ -2166,8 +2300,9 @@
           const target = this.players.find(p => p.id === this.mergeTargetId);
           const sources = this.players.filter(p => this.mergeSourceIds.includes(p.id) && p.id !== this.mergeTargetId);
           if (!target || sources.length === 0) { this.mergeMsg = 'Elige un destino y al menos un jugador a fusionar'; return; }
-          const list = sources.map(p => `${p.name} (${p.score} pts)`).join(', ');
-          if (!confirm(`¿Fusionar ${list} en ${target.name} (${target.score} pts)?\n\nSus puntos y votos pasarán a ${target.name} y desaparecerán de la lista. No se puede deshacer.`)) return;
+          const pts = (p) => (p.score !== undefined ? ` (${p.score} pts)` : '');
+          const list = sources.map(p => `${p.name}${pts(p)}`).join(', ');
+          if (!confirm(`¿Fusionar ${list} en ${target.name}${pts(target)}?\n\nSus puntos y votos pasarán a ${target.name} y desaparecerán de la lista. No se puede deshacer.`)) return;
           const res = await this.adminFetch('/api/admin/players/merge', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ targetId: target.id, sourceIds: sources.map(p => p.id) }),
@@ -2175,7 +2310,7 @@
           if (!res) return;
           const d = await res.json().catch(() => ({}));
           if (!res.ok) { this.mergeMsg = d.error || 'Error al fusionar'; return; }
-          this.mergeMsg = `✓ ${d.player.name} ahora tiene ${d.player.score} pts` + (d.droppedVotes ? ` (${d.droppedVotes} voto(s) repetido(s) descartado(s))` : '');
+          this.mergeMsg = (d.player.score !== undefined ? `✓ ${d.player.name} ahora tiene ${d.player.score} pts` : `✓ Fusionado en ${d.player.name}`) + (d.droppedVotes ? ` (${d.droppedVotes} voto(s) repetido(s) descartado(s))` : '');
           this.mergeTargetId = '';
           this.mergeSourceIds = [];
         },

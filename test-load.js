@@ -315,6 +315,18 @@ async function editCurrentRoundPoints() {
   if (current.roundPoints !== base) stats.pointErrors.push(`editar puntos en partida cambió la ronda ${k}: ${base} -> ${current.roundPoints}`);
   console.log(`  Ronda en curso: puntos editados a ${other} durante la partida; la ronda sigue valiendo ${current.roundPoints}`);
 }
+// Tras terminar, las puntuaciones no se publican hasta que el podio revela el 1º: se revela paso a paso
+// (redoble de 1,5 s por puesto) comprobando que /api/state no las expone antes.
+async function revealPodium() {
+  for (let i = 0; i < 4; i++) {
+    const st = await (await fetch(`${SERVER_URL}/api/state`)).json();
+    if (!st.podium || st.podium.done) return;
+    if (st.players.some(p => p.score !== undefined)) stats.pointErrors.push(`puntuaciones en /api/state con el podio en ${st.podium.step}/${st.podium.total}`);
+    await admin('POST', '/api/game/podium');
+    await new Promise(r => setTimeout(r, 1800));
+  }
+  stats.pointErrors.push('el podio no terminó');
+}
 // Tras la partida: resultados de cada jugador y puntuación final
 async function checkScores(connectedSockets) {
   const st = await (await fetch(`${SERVER_URL}/api/state`)).json();
@@ -476,7 +488,7 @@ async function run() {
       await admin('POST', '/api/game/reveal');
       await new Promise(r => setTimeout(r, 1000)); // results
       await checkPublicAuthors('revelada');
-      if (current.itemIndex + 1 >= current.totalItems) await admin('POST', '/api/game/finish');
+      if (current.itemIndex + 1 >= current.totalItems) { await admin('POST', '/api/game/finish'); await revealPodium(); }
       else await admin('POST', '/api/game/next');
     }
   }

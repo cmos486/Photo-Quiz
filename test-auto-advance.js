@@ -98,6 +98,14 @@ const cur = () => log[log.length - 1];
   for (const p of P) await p.connect();
   await sleep(300);
   const histCount = async () => (await api('GET', '/api/admin/history')).json.games.length;
+  // The game is archived when the podium reveals the 1st place (automatic: one place per delay + drumroll)
+  const podiumDone = async (ms = 15000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(250)) {
+      const st = (await api('GET', '/api/state')).json;
+      if (st.podium && st.podium.done) return true;
+    }
+    return false;
+  };
 
   // ---------------------------------------------------------------------------
   console.log('\n[1] Automático, flujo feliz: 3 jugadores, delay 2 s');
@@ -125,6 +133,8 @@ const cur = () => log[log.length - 1];
   await sleep(2500);
   check(cur().state === 'finished', 'sigue en finished (nada sigue avanzando)');
   check(revealedEvents.length === 3, `cada foto se reveló exactamente una vez (${revealedEvents.length} eventos 'revealed' para 3 fotos)`);
+  check(await histCount() === 0, 'no se archiva antes del podio (el historial mostraría el ranking final)');
+  check(await podiumDone(), 'automático: el podio avanza solo hasta el 1º');
   check(await histCount() === 1, 'la partida se archivó una sola vez en el historial');
 
   // ---------------------------------------------------------------------------
@@ -232,7 +242,7 @@ const cur = () => log[log.length - 1];
   await waitFor(e => e.state === 'revealed', 2000);
   await api('POST', '/api/game/finish');
   await sleep(3800);
-  check(cur().state === 'finished' && await histCount() === h0 + 1, 'terminar durante el delay: sigue en finished y archivada UNA vez');
+  check(cur().state === 'finished' && await podiumDone() && await histCount() === h0 + 1, 'terminar durante el delay: sigue en finished y archivada UNA vez');
   console.log('    la red de seguridad de una partida reseteada no salta en la siguiente');
   await auto({ timeout: 10 });
   await api('POST', '/api/game/start');
