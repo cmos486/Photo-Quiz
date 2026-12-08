@@ -781,7 +781,7 @@
           <div class="space-y-1" x-show="!scoresHidden">
             <template x-for="(p, i) in ranking" :key="p.id">
               <div class="flex items-center gap-2 py-1 text-sm">
-                <span class="w-6 text-center font-bold" x-text="i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1)"></span>
+                <span class="w-6 text-center font-bold" x-text="gameState === 'finished' ? placeLabel(p) : (i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1))"></span>
                 <span class="flex-1" x-text="p.name"></span>
                 <span class="font-bold text-amber-600" x-text="p.score + ' pts'"></span>
               </div>
