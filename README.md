@@ -16,7 +16,9 @@ administración. Pensada para 15–20 jugadores simultáneos en la misma WiFi.
 Revelar y pasar de foto lo hace el admin (**modo manual**, por defecto) o el servidor solo (**modo
 automático**, ver [Modo de avance](#modo-de-avance-manual-o-automático)).
 
-Puntuación: **+3 puntos por acierto**, 0 por fallo (igual en fotos y en preguntas; todo suma en el mismo ranking).
+Puntuación: cada acierto suma **los puntos de esa ronda** (de 1 a 10 por foto y por pregunta; 3 por defecto), 0
+por fallo; fotos y preguntas suman en el mismo ranking. Opcionalmente, el **modo rápido** da más puntos a quien
+acierta antes (ver [Puntos por ronda y modo rápido](#puntos-por-ronda-y-modo-rápido)).
 
 Además de las rondas de foto, la partida puede incluir **preguntas de opción múltiple** tipo Kahoot (ver
 [Modos de juego y preguntas](#modos-de-juego-y-preguntas)).
@@ -44,7 +46,8 @@ El admin elige el modo en *Juego → Control del Juego* antes de empezar:
   *Orden aleatorio* (activado por defecto) baraja las marcadas antes de coger N; desactivado, respeta el orden
   de los lotes y de las preguntas dentro de cada lote. El resumen muestra «N fotos + M preguntas» con
   M = mín(N, marcadas) y avisa si en mixto sobran fotos o preguntas.
-- `POST /api/game/start` acepta `{ mode, batchIds, questionIds, questionCount, shuffleQuestions }`. Sin `mode` =
+- `POST /api/game/start` acepta `{ mode, batchIds, questionIds, questionCount, shuffleQuestions, speedMode,
+  speedWindow }` (los dos últimos, en [modo rápido](#puntos-por-ronda-y-modo-rápido)). Sin `mode` =
   `photos`. `questionIds` (lista de ids, sin repetir) tiene prioridad sobre `batchIds`; se barajan si
   `shuffleQuestions` (por defecto `true` con `questionIds`) y se recortan a `questionCount` (entero ≥ 1; si es
   mayor que las elegidas se usan todas). Solo con `batchIds` funciona como antes: todas las preguntas de esos
@@ -58,7 +61,7 @@ en el navegador y en el servidor: texto obligatorio, 2–4 opciones no vacías, 
 servidor quita etiquetas HTML y **recorta sin avisar** el nombre del lote a 80 caracteres, el texto a 300 y cada
 opción a 100 (el formulario ya limita con `maxlength`). Se admiten nombres de lote repetidos. API (requiere token de admin, como el resto del panel): `GET/POST /api/admin/batches`,
 `PUT/DELETE /api/admin/batches/:id`, `GET/POST /api/admin/batches/:id/questions`,
-`PUT/DELETE /api/admin/questions/:id`.
+`PUT/DELETE /api/admin/questions/:id`. Las preguntas llevan además `points` (ver abajo).
 
 **Los lotes se conservan**: no los borran *Resetear*, ni *Borrar datos* / *Borrar TODO*, ni la purga automática
 (solo se borran las respuestas de la partida). Ver también [Comandos de gestión](#comandos-de-gestión).
@@ -69,7 +72,7 @@ temporizador):
   No se ve qué ha votado cada uno hasta revelar. Al revelar se marca la correcta, se atenúan las demás y se
   muestra cuántos eligieron cada opción.
 - **Móvil**: número de ronda, la pregunta y un botón grande por opción. Tras responder, «Respuesta registrada»
-  (no se puede cambiar). Al revelar, «Correcto +3» o «Incorrecto, era: …».
+  (no se puede cambiar). Al revelar, «Correcto +N» con los puntos realmente concedidos o «Incorrecto, era: …».
 - **Admin**: tipo y texto de la ronda actual, respuestas recibidas y los botones de siempre.
 - La respuesta correcta **nunca** llega a la TV ni a los móviles antes de revelar (ni por eventos ni por
   `GET /api/state`).
@@ -80,6 +83,34 @@ Socket.io: los eventos existentes no cambian de nombre. Sus payloads llevan `ite
 `answer { playerId, optionIndex, questionId? }`, con ack como `vote`. `revealed` / `vote_result` de una
 pregunta llevan `correctIndex`, `correctText` y (en `revealed`) el recuento por opción `counts`. Las respuestas
 se guardan en la tabla `question_votes`.
+
+### Puntos por ronda y modo rápido
+
+- **Puntos**: cada foto y cada pregunta tiene `points`, entero de 1 a 10, 3 por defecto (constante `POINTS` en
+  `server.js`, que también envía los límites al cliente en `/api/state` → `pointsLimits`). Se editan en el admin:
+  campo *Puntos* del formulario de pregunta (y «N pts» en la lista) y un campo numérico en cada miniatura de
+  foto. API (admin): `PUT /api/photo/:id { points }` (nuevo) y `points` en `POST`/`PUT` de preguntas (en `PUT`,
+  sin `points` se conserva el actual). Cualquier valor que no sea un entero de 1 a 10 → 400 sin cambios.
+- **Se congelan al empezar**: las preguntas guardan sus puntos en la copia de `item_sequence` y las fotos en
+  `session.photo_points` (`{ photoId: puntos }`), en **todos** los modos, también en `photos` (que no guarda
+  secuencia). Una foto subida con la partida en marcha se congela al subirla. Así, el valor que se ve antes de
+  responder es siempre el que se concede, aunque se editen los puntos durante la partida.
+- **En pantalla**: insignia «VALE N PUNTOS» en la TV (junto a la foto o encima de la pregunta) y en el móvil al
+  votar o responder; el admin la ve junto al recuento. Al revelar, el móvil muestra los puntos reales concedidos y el
+  ranking de la TV un «+N» por jugador con lo que ganó en esa ronda.
+- **Modo rápido** (opcional, por partida): casilla *Modo rápido (más rápido = más puntos)* y *Ventana (s)* en el
+  panel de inicio; `speedMode` (booleano) y `speedWindow` (entero de 5 a 120, por defecto 20) en
+  `POST /api/game/start`; `speedWindow` sin `speedMode: true` se ignora; otros valores → 400. Se guarda en
+  `session.speed_mode` / `speed_window`. Solo para aciertos, con el tiempo medido en el servidor:
+  `t` = ms desde que el servidor empezó la ronda (`session.round_started_at`, persistido, se marca al empezar la
+  partida y en cada *Siguiente*) hasta que llega la respuesta (`elapsed_ms` en `votes` / `question_votes`);
+  `puntos = max(1, round(base × (1 − 0,5 × min(t, ventana) / ventana)))`, es decir, del 100 % al 50 %. Los fallos
+  dan 0. La insignia dice «HASTA N PUNTOS». No hay temporizador: el admin sigue revelando y pasando de ronda.
+- Los puntos concedidos se guardan en `votes.points` / `question_votes.points` al revelar y se suman a la
+  puntuación del jugador. `state_update` lleva `roundPoints` (base de la ronda), `speedMode`, `speedWindow` y,
+  solo tras revelar, `roundAwards { playerId: puntos }`; `revealed` lleva también `roundPoints` y `roundAwards`;
+  `vote_result.points` son los puntos reales del jugador. Nada de esto adelanta la respuesta correcta ni los
+  puntos de otros antes de revelar.
 
 ## Arquitectura
 
@@ -174,7 +205,9 @@ y los MP3 están en bind mounts y se conservan.
 **Migraciones**: al arrancar, `server.js` añade las columnas que falten en `session` (`archived`, `theme`,
 `auto_mode`, `auto_delay_s`, `auto_timeout_s`, `mode`, `item_sequence`) con `ALTER TABLE` dentro de try/catch,
 y crea con `CREATE TABLE IF NOT EXISTS` las tablas `question_batches`, `questions`, `question_votes` y
-`player_aliases`. Es seguro sobre una BD existente: no borra ni reescribe datos.
+`player_aliases`. Puntos y modo rápido añaden, solo si faltan (`PRAGMA table_info`), `points` (por defecto 3) a
+`photos` y `questions`, `elapsed_ms` a `votes` y `question_votes`, y `speed_mode`, `speed_window`,
+`round_started_at` y `photo_points` a `session`. Es seguro sobre una BD existente: no borra ni reescribe datos.
 
 **Volver atrás** (mismo procedimiento, con la app en lobby tras *Resetear*): `git checkout 41e8d84` (preguntas
 sin selección individual) o `git checkout review-evento` (82a5228, sin preguntas), y `docker compose build &&
@@ -381,11 +414,16 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `simulate.sh` + `sim-players.js` | 20 autores, 20 fotos, 20 jugadores, partida entera | `BASE=http://localhost:3001 ADMIN_PASSWORD=xxx ./simulate.sh` |
 
 `test-load.js` funciona en los tres modos. Con `ADMIN_PASSWORD` y un modo, empieza y juega la partida entera él
-solo. Si no hay lotes, crea el lote `test-load`:
+solo y comprueba los puntos de cada respuesta y la puntuación final de cada jugador. Si no hay lotes, crea el
+lote `test-load`. Con `points` pone puntos distintos a cada ronda (y comprueba los 400 y que editar durante la
+partida no la cambia; al final los restaura); con `speed[=N]` juega en modo rápido y comprueba que cada acierto
+vale entre base/2 y base, que uno más tardío nunca vale más y que los fallos dan 0:
 
 ```bash
 ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 photos       # o mixed / questions
 ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 mixed-select # preguntas sueltas + límite
+ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 14 mixed points   # puntos 1/3/5/10 por ronda
+ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 14 mixed speed=6  # modo rápido, ventana 6 s
 node test-load.js http://localhost:3001 30                                 # espera a que el admin juegue
 ```
 
@@ -426,8 +464,8 @@ pico 12,4 %; RAM media 25 MiB, pico 49 MiB; hasta 57 conexiones TCP; subida de f
 
 | ID | Severidad | Hallazgo |
 |---|---|---|
-| D11 | media | Doble clic real en *Revelar* (120 ms) pulsa también *Siguiente*, que aparece en el mismo sitio: la ronda pasa a la siguiente sin mostrar la revelación. **Un solo clic.** |
-| E1 | media | Una subida de 0 bytes acaba en 502 de Caddy tras 6 s (sin reinicio). Un texto renombrado a `.jpg` se acepta (solo se mira la extensión). |
+| D11 | media | Doble clic real en *Revelar* (120 ms) pulsa también *Siguiente*, que aparece en el mismo sitio: la ronda pasa a la siguiente sin mostrar la revelación. **Corregido en `2953796`** (botones bloqueados 800 ms; pendiente de desplegar). |
+| E1 | media | Una subida de 0 bytes acaba en 502 de Caddy tras 6 s (sin reinicio); **corregido en `ccebace`** (400 `EMPTY_FILE`, pendiente de desplegar). Un texto renombrado a `.jpg` se acepta (solo se mira la extensión). |
 | A3 | menor | Recorte silencioso de texto y opciones; nombres de lote repetidos; HTML con `onerror` lo bloquea el WAF (403, el panel dice «Error al guardar»). |
 | E2 | menor | JSON malformado y cuerpos > 1 MB devuelven 500 (deberían ser 400/413); `/api/nope` sirve la SPA; `X-Powered-By: Express`, sin HSTS ni CSP. |
 | — | obs. | Un panel admin abierto antes de subir fotos muestra «0 fotos» hasta recargar. |
@@ -446,6 +484,7 @@ pico 12,4 %; RAM media 25 MiB, pico 49 MiB; hasta 57 conexiones TCP; subida de f
 3. Panel admin: autores y fotos cargados (recargar la página tras subir), URL pública correcta en Ajustes, QR
    visible en la TV.
 4. Lotes de preguntas presentes (4 base); en *Juego*, elegir modo, preguntas y *Igualar a fotos* si es mixto.
+   Revisar los puntos de fotos y preguntas y decidir si se juega en modo rápido.
 5. Partida de prueba con 2 móviles y *Resetear* (los lotes se conservan).
 6. Quien lleve el admin: **un solo clic** en *Revelar* y *Siguiente*.
 7. Pedir a los jugadores un nombre único; fusionar duplicados si aparecen.
