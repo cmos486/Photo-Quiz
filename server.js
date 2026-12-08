@@ -146,7 +146,30 @@ db.exec(`
   );
 `);
 const GAME_MODES = ['photos', 'mixed', 'questions'];
-const POINTS_CORRECT = 3; // same for photos and questions
+// Points per round (photo or question): the only place where the default and the limits live
+const POINTS = { DEFAULT: 3, MIN: 1, MAX: 10 };
+const isValidPoints = (v) => Number.isInteger(v) && v >= POINTS.MIN && v <= POINTS.MAX;
+const POINTS_ERROR = `Los puntos deben ser un entero entre ${POINTS.MIN} y ${POINTS.MAX}`;
+// Speed mode (optional, per game): a correct answer earns from 100 % to 50 % of the base points
+const SPEED_WINDOW = { DEFAULT: 20, MIN: 5, MAX: 120 }; // seconds
+function speedPoints(base, elapsedMs, windowS) {
+  const t = Math.min(Math.max(0, elapsedMs) / 1000, windowS);
+  return Math.max(1, Math.round(base * (1 - 0.5 * t / windowS)));
+}
+
+// Migration: points per photo/question, speed mode, round start time (persisted, survives a restart)
+function addColumnIfMissing(table, col, def) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  if (!cols.includes(col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addColumnIfMissing('photos', 'points', `INTEGER DEFAULT ${POINTS.DEFAULT}`);
+addColumnIfMissing('questions', 'points', `INTEGER DEFAULT ${POINTS.DEFAULT}`);
+addColumnIfMissing('votes', 'elapsed_ms', 'INTEGER');          // ms from round start to the vote (server clock)
+addColumnIfMissing('question_votes', 'elapsed_ms', 'INTEGER');
+addColumnIfMissing('session', 'speed_mode', 'INTEGER DEFAULT 0');
+addColumnIfMissing('session', 'speed_window', `INTEGER DEFAULT ${SPEED_WINDOW.DEFAULT}`);
+addColumnIfMissing('session', 'round_started_at', 'INTEGER DEFAULT 0'); // epoch ms
+addColumnIfMissing('session', 'photo_points', "TEXT DEFAULT ''");      // {photoId: points} frozen at start
 
 const AUTO_DELAY_RANGE = [1, 10];     // seconds between reveal and next photo
 const AUTO_TIMEOUT_RANGE = [10, 600]; // safety net: max seconds per photo before forced reveal
@@ -306,12 +329,12 @@ const stmts = {
   updatePlayerSeen: db.prepare('UPDATE players SET last_seen = CURRENT_TIMESTAMP WHERE id = ?'),
   deleteAllPlayers: db.prepare('DELETE FROM players'),
 
-  addVote: db.prepare('INSERT INTO votes (player_id, photo_id, voted_for_author_id, is_correct, points) VALUES (?, ?, ?, ?, ?)'),
+  addVote: db.prepare('INSERT INTO votes (player_id, photo_id, voted_for_author_id, is_correct, points, elapsed_ms) VALUES (?, ?, ?, ?, 0, ?)'),
   getVotesForPhoto: db.prepare('SELECT * FROM votes WHERE photo_id = ?'),
   hasVoted: db.prepare('SELECT id FROM votes WHERE player_id = ? AND photo_id = ?'),
   deleteAllVotes: db.prepare('DELETE FROM votes'),
 
-  resetSession: db.prepare("UPDATE session SET state = ?, current_photo_index = 0, mode = 'photos', item_sequence = '' WHERE id = 1"),
+  resetSession: db.prepare("UPDATE session SET state = ?, current_photo_index = 0, mode = 'photos', item_sequence = '', speed_mode = 0, round_started_at = 0, photo_points = '' WHERE id = 1"),
   deleteAllPhotos: db.prepare('DELETE FROM photos'),
   deleteAllAuthors: db.prepare('DELETE FROM authors'),
 
@@ -319,7 +342,7 @@ const stmts = {
   getBatch: db.prepare('SELECT * FROM question_batches WHERE id = ?'),
   getQuestionsByBatch: db.prepare('SELECT * FROM questions WHERE batch_id = ? ORDER BY display_order, id'),
   getQuestion: db.prepare('SELECT * FROM questions WHERE id = ?'),
-  addQVote: db.prepare('INSERT INTO question_votes (player_id, question_id, option_index, is_correct, points) VALUES (?, ?, ?, ?, 0)'),
+  addQVote: db.prepare('INSERT INTO question_votes (player_id, question_id, option_index, is_correct, points, elapsed_ms) VALUES (?, ?, ?, ?, 0, ?)'),
   getQVotes: db.prepare('SELECT * FROM question_votes WHERE question_id = ?'),
   hasAnswered: db.prepare('SELECT id FROM question_votes WHERE player_id = ? AND question_id = ?'),
 };
@@ -329,16 +352,29 @@ const stmts = {
 // Other modes: the sequence is persisted in session.item_sequence when the game starts. Questions are
 // stored as a snapshot (text, options, correct answer), so editing a batch mid-game changes nothing.
 // session.current_photo_index is the index of the current item in this sequence.
+// Points: each item carries the base points of its round, frozen when the game starts (questions in
+// the snapshot, photos in session.photo_points, all modes), so what the screens show before answering
+// is what gets awarded even if points are edited mid-game. Older snapshots fall back to the default.
 function getItems(session = stmts.getSession.get()) {
   const photos = stmts.getPhotos.all();
-  if (session.mode !== 'mixed' && session.mode !== 'questions') return photos.map(p => ({ type: 'photo', id: p.id, photo: p }));
+  let frozen = {};
+  try { frozen = JSON.parse(session.photo_points || '{}') || {}; } catch {}
+  const photoItem = (p) => ({ type: 'photo', id: p.id, photo: p, points: frozen[p.id] ?? p.points ?? POINTS.DEFAULT });
+  if (session.mode !== 'mixed' && session.mode !== 'questions') return photos.map(photoItem);
   let seq = [];
   try { seq = JSON.parse(session.item_sequence || '[]'); } catch {}
   const byId = new Map(photos.map(p => [p.id, p]));
   return seq.map(it => it.type === 'question'
-    ? { type: 'question', id: it.id, question: it }
-    : (byId.has(it.id) ? { type: 'photo', id: it.id, photo: byId.get(it.id) } : null)).filter(Boolean);
+    ? { type: 'question', id: it.id, question: it, points: it.points ?? POINTS.DEFAULT }
+    : (byId.has(it.id) ? photoItem(byId.get(it.id)) : null)).filter(Boolean);
 }
+// Points awarded for one vote/answer of the given item (0 if wrong; speed mode scales by server time)
+function awardedPoints(correct, item, session, elapsedMs) {
+  if (!correct) return 0;
+  return session.speed_mode ? speedPoints(item.points, elapsedMs ?? 0, session.speed_window) : item.points;
+}
+// Elapsed ms since the current round started (server clock; 0 if unknown)
+const roundElapsed = (session) => session.round_started_at ? Date.now() - session.round_started_at : 0;
 const itemKey = (item) => item ? `${item.type}:${item.id}` : null;
 // Public view of a question: NEVER includes the correct answer
 const publicQuestion = (q) => ({ id: q.id, text: q.text, options: q.options });
@@ -472,9 +508,11 @@ function getFullState() {
   let question = null;
   let questionReveal;
 
+  let roundAwards; // { playerId: points } of the current round, only once revealed
   if (item && item.type === 'question') {
     const qVotes = stmts.getQVotes.all(item.id);
     totalVoters = qVotes.length;
+    if (session.state === 'revealed') roundAwards = Object.fromEntries(qVotes.map(v => [v.player_id, v.points]));
     question = publicQuestion(item.question);
     // Distribution and correct answer only once revealed
     if (session.state === 'revealed') questionReveal = { correctIndex: item.question.correctIndex, counts: questionCounts(item.question, qVotes) };
@@ -483,6 +521,7 @@ function getFullState() {
   if (currentPhoto) {
     const votes = stmts.getVotesForPhoto.all(currentPhoto.id);
     totalVoters = votes.length;
+    if (session.state === 'revealed') roundAwards = Object.fromEntries(votes.map(v => [v.player_id, v.points]));
     for (const v of votes) {
       voteCounts[v.voted_for_author_id] = (voteCounts[v.voted_for_author_id] || 0) + 1;
     }
@@ -497,6 +536,10 @@ function getFullState() {
     totalItems: items.length,
     question,
     questionReveal,
+    roundPoints: item ? item.points : null,
+    roundAwards,
+    speedMode: !!session.speed_mode,
+    speedWindow: session.speed_window,
     authors,
     photos: photos.map(p => ({
       ...p,
@@ -546,6 +589,11 @@ function statePayload(state) {
     totalItems: state.totalItems,
     question: state.question,               // { id, text, options } without the answer
     questionReveal: state.questionReveal,   // { correctIndex, counts } only when revealed
+    roundPoints: state.roundPoints,         // base points of the current round
+    roundAwards: state.roundAwards,         // { playerId: points } only when revealed
+    speedMode: state.speedMode,
+    speedWindow: state.speedWindow,
+    pointsLimits: POINTS,
     theme: state.session.theme || 'none',
     musicUrl: musicUrl(state.session.theme || 'none'),
     ...autoInfo(state.session),
@@ -624,7 +672,7 @@ app.get('/api/state', (req, res) => {
       state.currentPhoto = p;
     }
   }
-  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, theme, musicUrl: musicUrl(theme), ...autoInfo(state.session) });
+  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), ...autoInfo(state.session) });
 });
 
 // ---- All routes below require admin auth ----
@@ -656,8 +704,32 @@ app.post('/api/upload', requireAdmin, uploadSingle, (req, res) => {
   const maxOrder = db.prepare('SELECT MAX(display_order) as m FROM photos').get();
   const order = (maxOrder.m || 0) + 1;
   const result = stmts.addPhoto.run(authorId, req.file.filename, order);
+  freezePhotoPoints(result.lastInsertRowid); // added mid-game: its value is fixed from now on
   broadcastState();
   res.json({ id: result.lastInsertRowid, filename: req.file.filename, url: `/photos/${req.file.filename}` });
+});
+
+// Freeze the points of photos that are not in the current game's snapshot yet
+function freezePhotoPoints(photoId) {
+  const session = stmts.getSession.get();
+  if (session.state === 'lobby') return;
+  let frozen = {};
+  try { frozen = JSON.parse(session.photo_points || '{}') || {}; } catch {}
+  const p = stmts.getPhotoById.get(photoId);
+  if (!p || frozen[p.id] !== undefined) return;
+  frozen[p.id] = p.points ?? POINTS.DEFAULT;
+  db.prepare('UPDATE session SET photo_points = ? WHERE id = 1').run(JSON.stringify(frozen));
+}
+
+// Change a photo's points. A game in progress keeps the value it started with.
+app.put('/api/photo/:id', requireAdmin, (req, res) => {
+  const points = (req.body || {}).points;
+  if (!isValidPoints(points)) return res.status(400).json({ error: POINTS_ERROR });
+  const photo = stmts.getPhotoById.get(req.params.id);
+  if (!photo) return res.status(404).json({ error: 'Foto no encontrada' });
+  db.prepare('UPDATE photos SET points = ? WHERE id = ?').run(points, photo.id);
+  broadcastState();
+  res.json({ ok: true, id: photo.id, points });
 });
 
 // Delete photo
@@ -706,6 +778,15 @@ app.post('/api/game/start', requireAdmin, (req, res) => {
   if (mode === 'photos' && (hasIds || hasCount)) return res.status(400).json({ error: 'El modo solo fotos no usa preguntas' });
   if (hasCount && (!Number.isInteger(body.questionCount) || body.questionCount < 1)) return res.status(400).json({ error: 'El número de preguntas debe ser un entero mayor que 0' });
   if (body.shuffleQuestions !== undefined && typeof body.shuffleQuestions !== 'boolean') return res.status(400).json({ error: 'shuffleQuestions debe ser true o false' });
+  if (body.speedMode !== undefined && typeof body.speedMode !== 'boolean') return res.status(400).json({ error: 'speedMode debe ser true o false' });
+  const speedMode = body.speedMode === true;
+  let speedWindow = SPEED_WINDOW.DEFAULT; // speedWindow without speedMode is ignored
+  if (speedMode && body.speedWindow !== undefined) {
+    if (!Number.isInteger(body.speedWindow) || body.speedWindow < SPEED_WINDOW.MIN || body.speedWindow > SPEED_WINDOW.MAX) {
+      return res.status(400).json({ error: `La ventana del modo rápido debe ser un entero entre ${SPEED_WINDOW.MIN} y ${SPEED_WINDOW.MAX} s` });
+    }
+    speedWindow = body.speedWindow;
+  }
   let questions = [];
   if (mode !== 'photos') {
     if (hasIds) {
@@ -729,7 +810,7 @@ app.post('/api/game/start', requireAdmin, (req, res) => {
       }
     }
     if (hasCount) questions = questions.slice(0, body.questionCount); // larger than the selection: all
-    questions = questions.map(q => ({ type: 'question', id: q.id, text: q.text, options: JSON.parse(q.options), correctIndex: q.correct_index }));
+    questions = questions.map(q => ({ type: 'question', id: q.id, text: q.text, options: JSON.parse(q.options), correctIndex: q.correct_index, points: q.points ?? POINTS.DEFAULT }));
   }
 
   const photos = mode === 'questions' ? [] : stmts.getPhotos.all();
@@ -759,6 +840,9 @@ app.post('/api/game/start', requireAdmin, (req, res) => {
     }
   }
   db.prepare('UPDATE session SET mode = ?, item_sequence = ? WHERE id = 1').run(mode, mode === 'photos' ? '' : JSON.stringify(sequence));
+  const photoPoints = Object.fromEntries(shuffled.map(p => [p.id, p.points ?? POINTS.DEFAULT]));
+  db.prepare('UPDATE session SET photo_points = ?, speed_mode = ?, speed_window = ? WHERE id = 1')
+    .run(JSON.stringify(photoPoints), speedMode ? 1 : 0, speedWindow);
 
   // Reset scores and votes
   db.prepare('UPDATE players SET score = 0').run();
@@ -768,10 +852,14 @@ app.post('/api/game/start', requireAdmin, (req, res) => {
   stmts.updatePhotoIndex.run(0);
   db.prepare('UPDATE session SET archived = 0 WHERE id = 1').run();
   stmts.updateState.run('playing');
+  markRoundStart();
   autoTick();
   broadcastState();
-  res.json({ ok: true, mode, totalPhotos: shuffled.length, totalQuestions: questions.length, totalItems: getItems().length });
+  res.json({ ok: true, mode, speedMode, speedWindow: speedMode ? speedWindow : undefined, totalPhotos: shuffled.length, totalQuestions: questions.length, totalItems: getItems().length });
 });
+
+// The server marks when a round starts (persisted); speed mode measures answers from here
+function markRoundStart() { db.prepare('UPDATE session SET round_started_at = ? WHERE id = 1').run(Date.now()); }
 
 // Reveal author
 function doReveal() {
@@ -780,7 +868,7 @@ function doReveal() {
 
   const item = getItems(session)[session.current_photo_index];
   if (!item) return { status: 400, error: 'No hay foto actual' };
-  if (item.type === 'question') return doRevealQuestion(item.question);
+  if (item.type === 'question') return doRevealQuestion(item, session);
   const currentPhoto = item.photo;
 
   const author = db.prepare('SELECT * FROM authors WHERE id = ?').get(currentPhoto.author_id);
@@ -789,12 +877,14 @@ function doReveal() {
 
   // Calculate points for correct votes
   const votes = stmts.getVotesForPhoto.all(currentPhoto.id);
+  const awards = {};
   const updatePoints = db.transaction(() => {
     for (const vote of votes) {
-      if (vote.voted_for_author_id === currentPhoto.author_id) {
-        db.prepare('UPDATE votes SET is_correct = 1, points = ? WHERE id = ?').run(POINTS_CORRECT, vote.id);
-        stmts.updatePlayerScore.run(POINTS_CORRECT, vote.player_id);
-      }
+      const correct = vote.voted_for_author_id === currentPhoto.author_id;
+      const pts = awardedPoints(correct, item, session, vote.elapsed_ms);
+      awards[vote.player_id] = pts;
+      db.prepare('UPDATE votes SET is_correct = ?, points = ? WHERE id = ?').run(correct ? 1 : 0, pts, vote.id);
+      if (pts) stmts.updatePlayerScore.run(pts, vote.player_id);
     }
   });
   updatePoints();
@@ -808,7 +898,7 @@ function doReveal() {
       itemType: 'photo',
       photoId: currentPhoto.id,
       correct,
-      points: correct ? POINTS_CORRECT : 0,
+      points: awards[vote.player_id],
       authorName: author ? author.name : 'Desconocido',
     });
   }
@@ -818,22 +908,27 @@ function doReveal() {
     authorId: currentPhoto.author_id,
     authorName: author ? author.name : 'Desconocido',
     ranking,
+    roundPoints: item.points,
+    roundAwards: awards,
   });
 
   autoTick();
   broadcastState();
   return { ok: true, authorName: author ? author.name : 'Desconocido' };
 }
-// Reveal a question round: same flow and points as a photo
-function doRevealQuestion(q) {
+// Reveal a question round: same flow and points rules as a photo
+function doRevealQuestion(item, session) {
+  const q = item.question;
   stmts.updateState.run('revealed');
   const votes = stmts.getQVotes.all(q.id);
+  const awards = {};
   db.transaction(() => {
     for (const vote of votes) {
-      if (vote.option_index === q.correctIndex) {
-        db.prepare('UPDATE question_votes SET is_correct = 1, points = ? WHERE id = ?').run(POINTS_CORRECT, vote.id);
-        stmts.updatePlayerScore.run(POINTS_CORRECT, vote.player_id);
-      }
+      const correct = vote.option_index === q.correctIndex;
+      const pts = awardedPoints(correct, item, session, vote.elapsed_ms);
+      awards[vote.player_id] = pts;
+      db.prepare('UPDATE question_votes SET is_correct = ?, points = ? WHERE id = ?').run(correct ? 1 : 0, pts, vote.id);
+      if (pts) stmts.updatePlayerScore.run(pts, vote.player_id);
     }
   })();
   const ranking = stmts.getPlayers.all();
@@ -841,13 +936,13 @@ function doRevealQuestion(q) {
   for (const vote of votes) {
     const correct = vote.option_index === q.correctIndex;
     io.to(`player:${vote.player_id}`).emit('vote_result', {
-      itemType: 'question', questionId: q.id, correct, points: correct ? POINTS_CORRECT : 0,
+      itemType: 'question', questionId: q.id, correct, points: awards[vote.player_id],
       correctIndex: q.correctIndex, correctText,
     });
   }
   io.emit('revealed', {
     itemType: 'question', questionId: q.id, correctIndex: q.correctIndex, correctText,
-    counts: questionCounts(q, votes), ranking,
+    counts: questionCounts(q, votes), ranking, roundPoints: item.points, roundAwards: awards,
   });
   autoTick();
   broadcastState();
@@ -869,6 +964,7 @@ function doNext() {
 
   stmts.updatePhotoIndex.run(nextIndex);
   stmts.updateState.run('playing');
+  markRoundStart();
   autoTick();
   broadcastState();
   return { ok: true, photoIndex: nextIndex, itemIndex: nextIndex, totalItems: items.length };
@@ -1092,7 +1188,7 @@ app.post('/api/admin/players/merge', requireAdmin, (req, res) => {
 
 // --- Admin: question batches (kept across games; reset and purge never delete them) ---
 function questionOut(q) {
-  return { id: q.id, batch_id: q.batch_id, text: q.text, options: JSON.parse(q.options), correctIndex: q.correct_index, display_order: q.display_order };
+  return { id: q.id, batch_id: q.batch_id, text: q.text, options: JSON.parse(q.options), correctIndex: q.correct_index, points: q.points ?? POINTS.DEFAULT, display_order: q.display_order };
 }
 // Question = non-empty text + 2..4 non-empty options + exactly one correct option (index)
 function parseQuestionBody(b) {
@@ -1103,7 +1199,9 @@ function parseQuestionBody(b) {
   const options = b.options.map(o => sanitize(o, 100));
   if (options.some(o => !o)) return { error: 'Ninguna opción puede estar vacía' };
   if (!Number.isInteger(b.correctIndex) || b.correctIndex < 0 || b.correctIndex >= options.length) return { error: 'Marca la opción correcta' };
-  return { text, options, correctIndex: b.correctIndex };
+  // points: optional (create: default, edit: keep the current value); if sent it must be valid
+  if (b.points !== undefined && !isValidPoints(b.points)) return { error: POINTS_ERROR };
+  return { text, options, correctIndex: b.correctIndex, points: b.points };
 }
 
 app.get('/api/admin/batches', requireAdmin, (req, res) => {
@@ -1148,18 +1246,19 @@ app.post('/api/admin/batches/:id/questions', requireAdmin, (req, res) => {
   const q = parseQuestionBody(req.body);
   if (q.error) return res.status(400).json({ error: q.error });
   const max = db.prepare('SELECT MAX(display_order) as m FROM questions WHERE batch_id = ?').get(req.params.id).m;
-  const r = db.prepare('INSERT INTO questions (batch_id, text, options, correct_index, display_order) VALUES (?, ?, ?, ?, ?)')
-    .run(req.params.id, q.text, JSON.stringify(q.options), q.correctIndex, (max || 0) + 1);
+  const r = db.prepare('INSERT INTO questions (batch_id, text, options, correct_index, display_order, points) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(req.params.id, q.text, JSON.stringify(q.options), q.correctIndex, (max || 0) + 1, q.points ?? POINTS.DEFAULT);
   res.json(questionOut(stmts.getQuestion.get(r.lastInsertRowid)));
 });
 
 // Editing/deleting a question never affects a game in progress (the game uses a snapshot)
 app.put('/api/admin/questions/:id', requireAdmin, (req, res) => {
-  if (!stmts.getQuestion.get(req.params.id)) return res.status(404).json({ error: 'Pregunta no encontrada' });
+  const current = stmts.getQuestion.get(req.params.id);
+  if (!current) return res.status(404).json({ error: 'Pregunta no encontrada' });
   const q = parseQuestionBody(req.body);
   if (q.error) return res.status(400).json({ error: q.error });
-  db.prepare('UPDATE questions SET text = ?, options = ?, correct_index = ? WHERE id = ?')
-    .run(q.text, JSON.stringify(q.options), q.correctIndex, req.params.id);
+  db.prepare('UPDATE questions SET text = ?, options = ?, correct_index = ?, points = ? WHERE id = ?')
+    .run(q.text, JSON.stringify(q.options), q.correctIndex, q.points ?? current.points ?? POINTS.DEFAULT, req.params.id);
   res.json(questionOut(stmts.getQuestion.get(req.params.id)));
 });
 
@@ -1274,7 +1373,7 @@ function sendVoteStatus(socket, playerId) {
     let result = null;
     if (ans && session.state === 'revealed') {
       const correct = ans.option_index === q.correctIndex;
-      result = { itemType: 'question', questionId: q.id, correct, points: correct ? POINTS_CORRECT : 0, correctIndex: q.correctIndex, correctText: q.options[q.correctIndex] };
+      result = { itemType: 'question', questionId: q.id, correct, points: ans.points, correctIndex: q.correctIndex, correctText: q.options[q.correctIndex] };
     }
     socket.emit('vote_status', { itemType: 'question', itemKey: itemKey(item), questionId: q.id, hasVoted: !!ans, result });
     return;
@@ -1285,7 +1384,7 @@ function sendVoteStatus(socket, playerId) {
   if (existingVote && session.state === 'revealed') {
     const author = db.prepare('SELECT name FROM authors WHERE id = ?').get(currentPhoto.author_id);
     const correct = existingVote.voted_for_author_id === currentPhoto.author_id;
-    result = { itemType: 'photo', photoId: currentPhoto.id, correct, points: correct ? POINTS_CORRECT : 0, authorName: author ? author.name : 'Desconocido' };
+    result = { itemType: 'photo', photoId: currentPhoto.id, correct, points: existingVote.points, authorName: author ? author.name : 'Desconocido' };
   }
   socket.emit('vote_status', { itemType: 'photo', itemKey: itemKey(item), photoId: currentPhoto.id, hasVoted: !!existingVote, result });
 }
@@ -1354,7 +1453,7 @@ io.on('connection', (socket) => {
     if (existing) return reply({ ok: true, photoId: currentPhoto.id, duplicate: true });
 
     const isCorrect = currentPhoto.author_id === authorId ? 1 : 0;
-    stmts.addVote.run(playerId, currentPhoto.id, authorId, isCorrect, 0); // Points assigned on reveal
+    stmts.addVote.run(playerId, currentPhoto.id, authorId, isCorrect, roundElapsed(session)); // points on reveal
     reply({ ok: true, photoId: currentPhoto.id });
 
     // Broadcast updated vote counts
@@ -1389,7 +1488,7 @@ io.on('connection', (socket) => {
     if (optionIndex < 0 || optionIndex >= q.options.length) return reply({ ok: false, reason: 'invalid' });
 
     if (stmts.hasAnswered.get(playerId, q.id)) return reply({ ok: true, questionId: q.id, duplicate: true });
-    stmts.addQVote.run(playerId, q.id, optionIndex, optionIndex === q.correctIndex ? 1 : 0); // points on reveal
+    stmts.addQVote.run(playerId, q.id, optionIndex, optionIndex === q.correctIndex ? 1 : 0, roundElapsed(session)); // points on reveal
     reply({ ok: true, questionId: q.id });
 
     const votes = stmts.getQVotes.all(q.id);
