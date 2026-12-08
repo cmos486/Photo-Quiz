@@ -576,10 +576,10 @@ disparan alertas.
 ## Producción (photo-quiz.cmos486.es)
 
 - **Dónde**: LXC 139 del Proxmox (192.168.3.141), en `/root/photo-quiz`, Docker Compose. Desplegado
-  `feature/preguntas` @ `ccc6c4f` (2026-12-08: reacciones con texto «Envía una reacción a la pantalla» y emojis
-  fijos más los de la temática, sobre los textos del móvil y el aviso de sonido de `e0c79c8`; prueba de humo en
-  producción correcta con temática Navidad: 3 jugadores, texto y 10 emojis en 2 filas en el móvil, 🎅 ⛄ 🎁 en la
-  TV al revelar, 🎃 rechazado, sin errores de JS ni bans de CrowdSec). El repo del LXC solo va por detrás de
+  `feature/preguntas` @ `6ac6fcc` (2026-12-08: «Cómo se juega» en el lobby de la TV junto al QR, sobre las
+  reacciones por temática de `ccc6c4f`; prueba de humo en producción correcta: bloque con 6 líneas, QR de 400 px y
+  jugadores visibles sin scroll en 1920x1080, desaparece al empezar una partida de una pregunta, sin errores de
+  JS). El repo del LXC solo va por detrás de
   `origin` en documentación.
 - **Ruta de red**: cliente → Caddy + CrowdSec (LXC 147, contenedores `argos-prod-caddy` y
   `argos-prod-crowdsec`, AppSec/WAF activo) → contenedor :3001. No hay Cloudflare ni Zoraxy (LXC 130, parado) en
