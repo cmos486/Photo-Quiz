@@ -643,6 +643,10 @@ function uploadSingle(req, res, next) {
 
 app.post('/api/upload', requireAdmin, uploadSingle, (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No se envió foto' });
+  if (req.file.size === 0) {
+    try { fs.unlinkSync(req.file.path); } catch {}
+    return res.status(400).json({ error: 'El archivo está vacío (0 bytes)', code: 'EMPTY_FILE' });
+  }
   const authorId = parseInt(req.body.author_id, 10);
   const author = Number.isInteger(authorId) ? db.prepare('SELECT id FROM authors WHERE id = ?').get(authorId) : null;
   if (!author) {
