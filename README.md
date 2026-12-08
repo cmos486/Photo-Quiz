@@ -580,10 +580,10 @@ disparan alertas.
 ## Producción (photo-quiz.cmos486.es)
 
 - **Dónde**: LXC 139 del Proxmox (192.168.3.141), en `/root/photo-quiz`, Docker Compose. Desplegado
-  `feature/preguntas` @ `3f0722e` (2026-12-08: aviso «Sonido bloqueado» de la TV arriba a la derecha, sin tapar
-  el título del lobby ni las rondas, sobre «Cómo se juega» en el lobby de `6ac6fcc`; prueba de humo en producción
-  correcta: aviso sin tapar nada en el lobby y en una ronda de pregunta a 1366x768 y 1920x1080, desaparece tras un
-  clic, sin errores de JS). El repo del LXC solo va por detrás de
+  `feature/preguntas` @ `ba11b64` (2026-12-08: un clic en cualquier parte de la TV arranca música y efectos; el
+  botón de música solo silencia/reactiva, sobre el aviso «Sonido bloqueado» arriba a la derecha de `3f0722e`;
+  prueba de humo en producción correcta en Chrome: sin interacción el aviso sale, un clic en la pantalla deja la
+  música sonando y los efectos desbloqueados sin pulsar el botón y quita el aviso, sin errores de JS). El repo del LXC solo va por detrás de
   `origin` en documentación.
 - **Ruta de red**: cliente → Caddy + CrowdSec (LXC 147, contenedores `argos-prod-caddy` y
   `argos-prod-crowdsec`, AppSec/WAF activo) → contenedor :3001. No hay Cloudflare ni Zoraxy (LXC 130, parado) en
