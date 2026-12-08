@@ -86,11 +86,26 @@ se guardan en la tabla `question_votes`.
 
 ### Puntos por ronda y modo rápido
 
-- **Puntos**: cada foto y cada pregunta tiene `points`, entero de 1 a 10, 3 por defecto (constante `POINTS` en
-  `server.js`, que también envía los límites al cliente en `/api/state` → `pointsLimits`). Se editan en el admin:
-  campo *Puntos* del formulario de pregunta (y «N pts» en la lista) y un campo numérico en cada miniatura de
-  foto. API (admin): `PUT /api/photo/:id { points }` (nuevo) y `points` en `POST`/`PUT` de preguntas (en `PUT`,
-  sin `points` se conserva el actual). Cualquier valor que no sea un entero de 1 a 10 → 400 sin cambios.
+- **Puntos**: cada foto y cada pregunta tiene `points`, entero de 1 a 10 (límites constantes en `POINTS` de
+  `server.js`, enviados al cliente en `/api/state` → `pointsLimits`). Se editan en el admin:
+  - **fotos**: campo numérico en cada miniatura (*Juego → Autores y Fotos*);
+  - **preguntas**: campo numérico junto a cada pregunta de la lista con casillas del panel de inicio (*Juego*, modos
+    con preguntas) y campo *Puntos* del formulario de *Preguntas* («N pts» en su lista). Los dos editan el mismo dato
+    y se ven igual sin recargar; editar desde *Juego* no toca las casillas marcadas ni el resto de la selección.
+  API (admin): `PUT /api/photo/:id { points }` y `points` en `POST`/`PUT` de preguntas (en `PUT`, sin `points` se
+  conserva el actual; la lista de *Juego* usa este mismo `PUT` con el resto de campos sin cambiar). Cualquier
+  valor que no sea un entero de 1 a 10 → 400 sin cambios.
+- **Valores por defecto** (*Ajustes → Puntos por defecto*): «Puntos por defecto de las fotos» y «de las
+  preguntas», 3 de fábrica. Una foto al subirla y una pregunta nueva sin `points` toman el valor configurado en
+  ese momento (el formulario de nueva pregunta lo muestra precargado); las existentes conservan el suyo. Se guardan
+  como los demás ajustes, en la fila de `session` (`default_photo_points`, `default_question_points`), que
+  *Resetear*, *Borrar datos* y la purga automática actualizan pero no borran, así que se conservan. Se envían en
+  `/api/state` y `state_update` → `pointsDefaults { photo, question }`. API (admin):
+  `POST /api/admin/points-defaults { photo?, question? }` (400 si no es entero de 1 a 10).
+- **Aplicar a todas**: botón junto a cada valor por defecto que lo pone en todas las fotos subidas o en todas las
+  preguntas de todos los lotes, tras una confirmación que dice cuántas cambian («Se cambiarán X de N»). Solo en
+  lobby: con partida en curso el botón está deshabilitado y la API responde 409.
+  `POST /api/admin/points-apply { target: 'photos' | 'questions' }` → `{ changed }` (las que tenían otro valor).
 - **Se congelan al empezar**: las preguntas guardan sus puntos en la copia de `item_sequence` y las fotos en
   `session.photo_points` (`{ photoId: puntos }`), en **todos** los modos, también en `photos` (que no guarda
   secuencia). Una foto subida con la partida en marcha se congela al subirla. Así, el valor que se ve antes de
@@ -207,7 +222,7 @@ y los MP3 están en bind mounts y se conservan.
 y crea con `CREATE TABLE IF NOT EXISTS` las tablas `question_batches`, `questions`, `question_votes` y
 `player_aliases`. Puntos y modo rápido añaden, solo si faltan (`PRAGMA table_info`), `points` (por defecto 3) a
 `photos` y `questions`, `elapsed_ms` a `votes` y `question_votes`, y `speed_mode`, `speed_window`,
-`round_started_at` y `photo_points` a `session`. Es seguro sobre una BD existente: no borra ni reescribe datos.
+`round_started_at`, `photo_points`, `default_photo_points` y `default_question_points` (3) a `session`. Es seguro sobre una BD existente: no borra ni reescribe datos.
 
 **Volver atrás** (mismo procedimiento, con la app en lobby tras *Resetear*): `git checkout 41e8d84` (preguntas
 sin selección individual) o `git checkout review-evento` (82a5228, sin preguntas), y `docker compose build &&
@@ -410,6 +425,7 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `test-auto-advance.js` | Modo automático (solo local; crea y borra datos) | `ADMIN_PASSWORD=xxx node test-auto-advance.js http://localhost:3001` |
 | `test-client-state.js` | El `app()` real de `index.html` en Node (solo local) | `ADMIN_PASSWORD=xxx node test-client-state.js http://localhost:3001` |
 | `test-identity-merge.js` | Identidad persistente y fusión de jugadores (Playwright, BD aislada) | ver cabecera |
+| `test-points-defaults.js` | Puntos por defecto, «Aplicar a todas», 400/409 y que sobreviven a reset y Borrar datos (solo local) | `ADMIN_PASSWORD=xxx node test-points-defaults.js http://localhost:3001` |
 | `test-upload-limit.js` | Límite `MAX_UPLOAD_MB` y 413 (solo local) | `ADMIN_PASSWORD=xxx node test-upload-limit.js http://localhost:3001` |
 | `simulate.sh` + `sim-players.js` | 20 autores, 20 fotos, 20 jugadores, partida entera | `BASE=http://localhost:3001 ADMIN_PASSWORD=xxx ./simulate.sh` |
 
