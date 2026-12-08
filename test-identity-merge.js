@@ -34,6 +34,8 @@ async function api(method, url, body, isForm) {
 const state = async () => (await api('GET', '/api/state')).json;
 const byName = async (name) => (await state()).players.filter(p => p.name === name);
 let _db; const db = () => (_db ||= new Database(DB_FILE));
+// From the last round's reveal until the podium, /api/state hides the scores: read them from the DB
+const dbScore = (name) => db().prepare('SELECT score FROM players WHERE name = ?').get(name).score;
 const alpine = (page) => page.evaluate(() => {
   const d = document.body._x_dataStack[0];
   return { playerId: d.playerId, playerName: d.playerName, ranking: d.ranking.map(p => ({ id: p.id, name: p.name, score: p.score })), hasVoted: d.hasVotedCurrent };
@@ -211,14 +213,14 @@ const stored = (page) => page.evaluate(() => { try { return localStorage.getItem
   await vote(luisB, ok);
   await api('POST', '/api/game/reveal');
   await sleep(400);
-  check((await byName('Luis')).length === 1 && (await byName('Luis'))[0].score === 9, 'Luis vota desde el móvil fusionado (tras recargar) y suma al destino: 9, sin duplicado');
+  check((await byName('Luis')).length === 1 && dbScore('Luis') === 9, 'Luis vota desde el móvil fusionado (tras recargar) y suma al destino: 9, sin duplicado');
 
   console.log('\n[M2] La vista de cámara de Sonia "vuelve" con su id antiguo (fusionado)');
   const camBackCtx = await newPlayerCtx(`localStorage.setItem('pq_playerId', ${JSON.stringify(soniaCamId)}); localStorage.setItem('pq_playerName', 'Sonia');`);
   const camBack = await openPlayer(camBackCtx, null);
   a = await alpine(camBack);
   check(a.playerId === soniaBrId && (await byName('Sonia')).length === 1, 'reconecta como la Sonia fusionada: el duplicado NO reaparece');
-  check((await byName('Sonia'))[0].score === 46, 'Sonia sigue con 46');
+  check(dbScore('Sonia') === 46, 'Sonia sigue con 46');
 
   // ---------- M1 edge cases ----------
   console.log('\n[M1] localStorage/sessionStorage bloqueados (modo privado estricto)');

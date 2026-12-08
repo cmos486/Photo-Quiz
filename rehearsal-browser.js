@@ -233,6 +233,14 @@ async function main() {
   // --- [5] Final
   console.log('\n[5] Final');
   check((await api('POST', '/api/game/finish')).status === 200, 'finish OK');
+  // Podium: 3rd, 2nd, 1st (1.5 s drumroll each), then the full ranking ("Resultados Finales")
+  await tv.locator('[data-testid=tv-podium]').waitFor({ timeout: 10000 }).then(() => check(true, 'TV muestra el podio vacío'), () => check(false, 'TV no muestra el podio'));
+  for (let i = 0; i < 4; i++) {
+    const st = (await api('GET', '/api/state')).json;
+    if (!st.podium || st.podium.ranking) break;
+    await api('POST', '/api/game/podium');
+    await sleep(st.podium.done ? 300 : 1800);
+  }
   await tv.getByText('Resultados Finales').waitFor({ timeout: 10000 }).then(() => check(true, 'TV muestra "Resultados Finales"'), () => check(false, 'TV no muestra resultados finales'));
   const finals = await waitAll(players, p => p.page.getByText('Resultados Finales').waitFor({ timeout: 10000 }));
   check(finals.every(x => x >= 0), `${finals.filter(x => x >= 0).length}/${N} jugadores ven "Resultados Finales"`);

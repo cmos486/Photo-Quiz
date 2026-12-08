@@ -198,6 +198,9 @@ echo ""
 info "========== TERMINANDO JUEGO =========="
 acurl -X POST "$BASE/api/game/finish" > /dev/null
 log "Juego terminado"
+# Podium: 3rd, 2nd, 1st (1.5 s drumroll each). Scores (and the history) are only public after the 1st.
+for i in 1 2 3; do acurl -X POST "$BASE/api/game/podium" > /dev/null; sleep 2; done
+log "Podio revelado"
 
 # ---- Final ranking ----
 echo ""
