@@ -622,10 +622,17 @@
                       <button type="button" @click="setBatchQuestions(b, false)" class="text-xs px-2 py-0.5 rounded bg-gray-200 hover:bg-gray-300">Ninguna</button>
                     </div>
                     <template x-for="q in b.questions" :key="q.id">
-                      <label class="flex items-start gap-2 py-0.5 text-gray-700">
-                        <input type="checkbox" class="mt-1" :checked="!excludedQuestionIds.includes(q.id)" @change="toggleQuestion(q.id)" data-testid="start-question">
-                        <span x-text="q.text"></span>
-                      </label>
+                      <div class="flex items-start gap-2 py-0.5 text-gray-700" data-testid="start-question-row">
+                        <label class="flex flex-1 items-start gap-2">
+                          <input type="checkbox" class="mt-1" :checked="!excludedQuestionIds.includes(q.id)" @change="toggleQuestion(q.id)" data-testid="start-question">
+                          <span x-text="q.text"></span>
+                        </label>
+                        <label class="shrink-0 bg-amber-50 border border-amber-200 rounded px-1 text-[11px] text-gray-700 flex items-center gap-0.5" title="Puntos de esta pregunta">
+                          <input type="number" :min="pointsLimits.min" :max="pointsLimits.max" step="1" :value="q.points"
+                                 @change="setQuestionPoints(q, $event.target)" data-testid="start-question-points"
+                                 class="w-8 bg-transparent text-center font-bold p-0 border-0">pts
+                        </label>
+                      </div>
                     </template>
                   </div>
                 </div>
@@ -847,6 +854,7 @@
             <li>Abre la <b>TV</b> (<code>?view=tv</code>) en la pantalla grande. Los jugadores escanean el QR y ponen su nombre; los ves en «Jugadores».</li>
             <li><b>Empezar</b>: las fotos se barajan. Cada uno vota en su móvil quién hizo la foto.</li>
             <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final. Cada acierto suma los puntos de esa ronda (<span x-text="pointsLimits.default"></span> por defecto, de <span x-text="pointsLimits.min"></span> a <span x-text="pointsLimits.max"></span>: se cambian en cada foto y en cada pregunta). La partida queda en <i>Estadísticas</i>.</li>
+            <li><b>Dónde se cambian los puntos</b>: en cada miniatura de foto, junto a cada pregunta de la lista al elegir preguntas en <i>Juego</i> y en el formulario de <i>Preguntas</i> (los dos últimos son el mismo dato). En <i>Ajustes → Puntos por defecto</i> eliges lo que vale una foto al subirla y una pregunta nueva, y <b>Aplicar a todas</b> pone ese valor en todas las fotos o preguntas (pide confirmación con cuántas cambian; solo sin partida en curso). Lo que se ve al empezar es lo que vale la ronda: cambiarlo durante la partida no la afecta.</li>
             <li><b>Modo rápido</b> (opcional, al empezar): una respuesta correcta vale el 100 % de los puntos si llega al instante y baja hasta el 50 % al final de la <i>ventana</i> (<span x-text="speedLimits.default"></span> s por defecto); después, el 50 %. Mínimo 1 punto. Fallar da 0. No hay cuenta atrás: tú sigues decidiendo cuándo revelar. En pantalla se ve «HASTA N PUNTOS».</li>
           </ol>
         </div>
@@ -943,6 +951,30 @@
             <span class="text-gray-600" x-text="autoMsg"></span>
           </div>
           <p class="text-xs text-gray-400 mt-2">El tiempo máximo es una red de seguridad: si no han votado todos, revela igualmente al agotarse.</p>
+        </div>
+
+        <!-- Puntos por defecto -->
+        <div class="bg-white rounded-xl shadow p-4 mb-4" data-testid="points-defaults">
+          <h2 class="font-bold text-gray-700 mb-2">Puntos por defecto</h2>
+          <p class="text-xs text-gray-400 mb-3">Los puntos que toma una foto al subirla y una pregunta nueva (de <span x-text="pointsLimits.min"></span> a <span x-text="pointsLimits.max"></span>). Las que ya existen conservan los suyos; cada una se cambia en su miniatura, en la lista de la pestaña Juego o en Preguntas. «Aplicar a todas» pone el valor por defecto en todas (solo sin partida en curso). No se borran al resetear ni con «Borrar datos».</p>
+          <div class="flex flex-wrap items-end gap-4 text-sm">
+            <label class="flex flex-col gap-1">
+              <span class="text-gray-600">Puntos por defecto de las fotos</span>
+              <input type="number" :min="pointsLimits.min" :max="pointsLimits.max" step="1" x-model.number="defaultPhotoPointsInput" class="border rounded-lg px-3 py-1.5 w-24" data-testid="default-photo-points">
+            </label>
+            <button @click="applyPointsToAll('photos')" :disabled="gameState !== 'lobby'" data-testid="apply-photo-points"
+                    class="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:border-indigo-400 disabled:opacity-50 disabled:cursor-not-allowed">Aplicar a todas</button>
+            <label class="flex flex-col gap-1">
+              <span class="text-gray-600">Puntos por defecto de las preguntas</span>
+              <input type="number" :min="pointsLimits.min" :max="pointsLimits.max" step="1" x-model.number="defaultQuestionPointsInput" class="border rounded-lg px-3 py-1.5 w-24" data-testid="default-question-points">
+            </label>
+            <button @click="applyPointsToAll('questions')" :disabled="gameState !== 'lobby'" data-testid="apply-question-points"
+                    class="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:border-indigo-400 disabled:opacity-50 disabled:cursor-not-allowed">Aplicar a todas</button>
+            <button @click="savePointsDefaults()" data-testid="save-points-defaults"
+                    class="bg-indigo-600 text-white px-4 py-1.5 rounded-lg hover:bg-indigo-700">Guardar</button>
+            <span class="text-gray-600" x-text="pointsDefaultsMsg" data-testid="points-defaults-msg"></span>
+          </div>
+          <p x-show="gameState !== 'lobby'" class="text-xs text-gray-400 mt-2">«Aplicar a todas» está bloqueado durante la partida.</p>
         </div>
 
         <!-- Temática visual + música -->
@@ -1462,6 +1494,53 @@
         get autoSecondsLeft() {
           return this.autoPending ? Math.max(0, Math.ceil((this.autoPending.deadline - this.nowTick) / 1000)) : null;
         },
+        // Default points (Ajustes): the inputs follow the server only when the saved values change
+        pointsDefaults: { photo: 3, question: 3 }, // placeholders until /api/state sends pointsDefaults
+        defaultPhotoPointsInput: 3,
+        defaultQuestionPointsInput: 3,
+        pointsDefaultsMsg: '',
+        _pdInit: false,
+        applyPointsDefaults(d) {
+          if (!d || !d.pointsDefaults) return;
+          const p = d.pointsDefaults;
+          if (p.photo !== this.pointsDefaults.photo || p.question !== this.pointsDefaults.question || !this._pdInit) {
+            this.defaultPhotoPointsInput = p.photo; this.defaultQuestionPointsInput = p.question; this._pdInit = true;
+          }
+          this.pointsDefaults = { photo: p.photo, question: p.question };
+        },
+        async savePointsDefaults(quiet) {
+          const body = { photo: Number(this.defaultPhotoPointsInput), question: Number(this.defaultQuestionPointsInput) };
+          if (!this.validPoints(body.photo) || !this.validPoints(body.question)) { this.pointsDefaultsMsg = this.pointsError; return false; }
+          const res = await this.adminFetch('/api/admin/points-defaults', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+          });
+          if (!res) return false;
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) { this.pointsDefaultsMsg = d.error || 'Error'; return false; }
+          this.applyPointsDefaults(d);
+          if (!quiet) { this.pointsDefaultsMsg = '✓ Guardado'; setTimeout(() => { this.pointsDefaultsMsg = ''; }, 2000); }
+          return true;
+        },
+        // "Aplicar a todas": saves the defaults shown, then sets that value on every photo / question
+        async applyPointsToAll(target) {
+          if (this.gameState !== 'lobby') return;
+          if (!(await this.savePointsDefaults(true))) return;
+          const v = target === 'photos' ? this.pointsDefaults.photo : this.pointsDefaults.question;
+          if (target === 'questions') await this.loadBatches();
+          const items = target === 'photos' ? this.photos : this.batches.flatMap(b => b.questions);
+          const what = target === 'photos' ? 'fotos' : 'preguntas';
+          const diff = items.filter(x => x.points !== v).length;
+          if (!items.length) { this.pointsDefaultsMsg = `No hay ${what}`; return; }
+          if (!confirm(`¿Poner ${v} puntos en todas las ${what}? Se cambiarán ${diff} de ${items.length}.`)) return;
+          const res = await this.adminFetch('/api/admin/points-apply', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target }),
+          });
+          if (!res) return;
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) { this.pointsDefaultsMsg = d.error || 'Error'; return; }
+          this.pointsDefaultsMsg = `✓ ${d.changed} ${what} cambiadas a ${d.points} puntos`;
+          if (target === 'photos') this.fetchState(); else this.loadBatches();
+        },
         applyAuto(d) {
           if (!d || !d.autoMode) return;
           const settingsChanged = d.autoDelay !== this.autoDelay || d.autoTimeout !== this.autoTimeout;
@@ -1636,6 +1715,7 @@
             if (data.theme) this.theme = data.theme;
             if ('musicUrl' in data) this.setMusicUrl(data.musicUrl);
             this.applyAuto(data);
+            this.applyPointsDefaults(data);
             if (data.state === 'revealed') {
               if (data.currentPhotoAuthorName) {
                 this.revealedAuthorName = data.currentPhotoAuthorName;
@@ -1735,6 +1815,7 @@
             this.ranking = [...data.players].sort((a, b) => b.score - a.score);
             this.gameUrl = data.session.game_url;
             this.applyAuto(data);
+            this.applyPointsDefaults(data);
             if (data.theme) this.theme = data.theme;
             if ('musicUrl' in data) this.setMusicUrl(data.musicUrl);
             this.gameUrlInput = data.session.game_url;
@@ -2007,7 +2088,7 @@
           this.loadBatches();
         },
         newQuestion(b) {
-          this.qForm = { batchId: b.id, id: null, text: '', options: ['', '', '', ''], correctIndex: null, points: this.pointsLimits.default };
+          this.qForm = { batchId: b.id, id: null, text: '', options: ['', '', '', ''], correctIndex: null, points: this.pointsDefaults.question };
           this.qFormError = '';
         },
         editQuestion(b, q) {
@@ -2015,7 +2096,7 @@
           this.qFormError = '';
         },
         cancelQuestion() {
-          this.qForm = { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null, points: this.pointsLimits.default };
+          this.qForm = { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null, points: this.pointsDefaults.question };
           this.qFormError = '';
         },
         validPoints(v) { return Number.isInteger(v) && v >= this.pointsLimits.min && v <= this.pointsLimits.max; },
@@ -2030,6 +2111,20 @@
           if (!res) return;
           if (!res.ok) { try { alert((await res.json()).error); } catch { alert('Error al guardar'); } input.value = photo.points; return; }
           photo.points = v;
+        },
+        // Juego tab: change one question's points in place (same PUT as the Preguntas tab; only points
+        // change). Same object as the Preguntas list, so both show it; the selection is untouched.
+        async setQuestionPoints(q, input) {
+          const v = Number(input.value);
+          if (!this.validPoints(v)) { alert(this.pointsError); input.value = q.points; return; }
+          const res = await this.adminFetch(`/api/admin/questions/${q.id}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: q.text, options: q.options, correctIndex: q.correctIndex, points: v }),
+          });
+          if (!res) return;
+          if (!res.ok) { try { alert((await res.json()).error); } catch { alert('Error al guardar'); } input.value = q.points; return; }
+          q.points = v;
+          if (this.qForm.id === q.id) this.qForm.points = v;
         },
         removeOption(i) {
           this.qForm.options.splice(i, 1);
