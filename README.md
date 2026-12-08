@@ -53,8 +53,10 @@ El admin elige el modo en *Juego → Control del Juego* antes de empezar:
 
 **Crear lotes** (*Admin → 🧠 Preguntas*): crea un lote con nombre y añade preguntas. Cada pregunta tiene un texto,
 entre 2 y 4 opciones y **una** correcta (el círculo junto a la opción). Se pueden renombrar y borrar lotes
-(borrar pide confirmación y elimina sus preguntas) y editar o borrar preguntas. Se validan en el navegador y en
-el servidor. API (requiere token de admin, como el resto del panel): `GET/POST /api/admin/batches`,
+(borrar pide confirmación y elimina sus preguntas) y editar o borrar preguntas; no hay reordenación. Se validan
+en el navegador y en el servidor: texto obligatorio, 2–4 opciones no vacías, `correct_index` dentro de rango. El
+servidor quita etiquetas HTML y **recorta sin avisar** el nombre del lote a 80 caracteres, el texto a 300 y cada
+opción a 100 (el formulario ya limita con `maxlength`). Se admiten nombres de lote repetidos. API (requiere token de admin, como el resto del panel): `GET/POST /api/admin/batches`,
 `PUT/DELETE /api/admin/batches/:id`, `GET/POST /api/admin/batches/:id/questions`,
 `PUT/DELETE /api/admin/questions/:id`.
 
@@ -152,16 +154,32 @@ la que aparece en el QR de la TV. Debe ser `https://<tu-dominio>`, accesible des
 
 ## Actualizar (despliegue)
 
+Se despliega una **rama** (hoy `feature/preguntas`; `main` está muy por detrás y no se despliega). Haz antes la
+copia de seguridad (ver [Comandos de gestión](#comandos-de-gestión)) y hazlo con la partida en lobby:
+
 ```bash
+# en tu equipo
+git push origin feature/preguntas
+# en el servidor
 cd <directorio-del-proyecto>
-git pull --ff-only
-docker compose up -d --build
+git fetch origin
+git checkout <rama-o-commit>          # p. ej. origin/feature/preguntas
+docker compose build && docker compose up -d
 docker compose logs --tail 40      # sin errores y con "[Auto-purge] disabled" (si no la activaste)
 ```
 
-El `--build` es necesario: `server.js`, `index.html` y `tailwind.css` van dentro de la imagen. Las fotos, la BD
-y los MP3 están en bind mounts y se conservan. Las migraciones de la BD (columnas nuevas) se aplican solas al
-arrancar. Para volver atrás: `git checkout <commit-anterior> && docker compose up -d --build`.
+El build es necesario: `server.js`, `index.html` y `tailwind.css` van dentro de la imagen. Las fotos, la BD
+y los MP3 están en bind mounts y se conservan.
+
+**Migraciones**: al arrancar, `server.js` añade las columnas que falten en `session` (`archived`, `theme`,
+`auto_mode`, `auto_delay_s`, `auto_timeout_s`, `mode`, `item_sequence`) con `ALTER TABLE` dentro de try/catch,
+y crea con `CREATE TABLE IF NOT EXISTS` las tablas `question_batches`, `questions`, `question_votes` y
+`player_aliases`. Es seguro sobre una BD existente: no borra ni reescribe datos.
+
+**Volver atrás** (mismo procedimiento, con la app en lobby tras *Resetear*): `git checkout 41e8d84` (preguntas
+sin selección individual) o `git checkout review-evento` (82a5228, sin preguntas), y `docker compose build &&
+docker compose up -d`. Las versiones anteriores ignoran las columnas y tablas nuevas; los lotes siguen en la BD
+para cuando se vuelva a la versión actual.
 
 ## Configuración (`.env`)
 
@@ -318,6 +336,10 @@ docker compose up -d --build         # reconstruir tras actualizar el código
 cp -a data data.bak-$(date +%F)
 ```
 
+La BD está en modo WAL: `quiz.db`, `quiz.db-wal` y `quiz.db-shm` van **siempre juntos** (copiar solo `quiz.db`
+puede perder los últimos cambios). `cp -a data …` copia los tres; para restaurar, para el contenedor, devuelve
+los tres ficheros a `data/` y arranca. Las fotos están aparte, en `photos/`.
+
 Para empezar de cero usa el panel admin (**Ajustes → Borrar datos** o **Borrar TODO**), que borra fotos y
 datos de forma consistente **y conserva los lotes de preguntas**. *Resetear* tampoco los toca.
 
@@ -343,15 +365,87 @@ los necesitas.
 
 ## Pruebas
 
-El repositorio incluye scripts de ensayo y carga para desarrollo (`rehearsal.js`, `rehearsal-browser.js`,
-`test-*.js` —entre ellos `test-identity-merge.js` y `test-auto-advance.js`—, `simulate.sh`, `test-load.js`), que se ejecutan con Node desde fuera del contenedor contra una
-instancia **de pruebas** (escriben datos). Ver la cabecera de cada script para su uso.
+Scripts de ensayo y carga para desarrollo. Se ejecutan con Node **desde fuera del contenedor** (`npm install`
+en el repo; Playwright para los de navegador) contra una instancia **de pruebas**: escriben y, algunos, borran
+datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cada script.
 
-`test-load.js` responde a las rondas de foto y de pregunta y funciona en los tres modos. Con `ADMIN_PASSWORD`
-y un modo, empieza y juega la partida entera él solo. Si no hay lotes, crea el lote `test-load`:
+| Script | Qué prueba | Uso |
+|---|---|---|
+| `test-load.js` | Carga por Socket.io; responde rondas de foto y de pregunta | ver abajo |
+| `rehearsal.js` | Ensayo de partida completa por API/sockets | `ADMIN_PASSWORD=xxx node rehearsal.js <URL> [--photos N …]` |
+| `rehearsal-browser.js` | Ensayo en navegador real (Playwright) | `ADMIN_PASSWORD=xxx node rehearsal-browser.js <URL> […]` |
+| `test-auto-advance.js` | Modo automático (solo local; crea y borra datos) | `ADMIN_PASSWORD=xxx node test-auto-advance.js http://localhost:3001` |
+| `test-client-state.js` | El `app()` real de `index.html` en Node (solo local) | `ADMIN_PASSWORD=xxx node test-client-state.js http://localhost:3001` |
+| `test-identity-merge.js` | Identidad persistente y fusión de jugadores (Playwright, BD aislada) | ver cabecera |
+| `test-upload-limit.js` | Límite `MAX_UPLOAD_MB` y 413 (solo local) | `ADMIN_PASSWORD=xxx node test-upload-limit.js http://localhost:3001` |
+| `simulate.sh` + `sim-players.js` | 20 autores, 20 fotos, 20 jugadores, partida entera | `BASE=http://localhost:3001 ADMIN_PASSWORD=xxx ./simulate.sh` |
+
+`test-load.js` funciona en los tres modos. Con `ADMIN_PASSWORD` y un modo, empieza y juega la partida entera él
+solo. Si no hay lotes, crea el lote `test-load`:
 
 ```bash
-ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 photos     # o mixed / questions
+ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 photos       # o mixed / questions
 ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 mixed-select # preguntas sueltas + límite
-node test-load.js http://localhost:3001 30                               # espera a que el admin juegue
+node test-load.js http://localhost:3001 30                                 # espera a que el admin juegue
 ```
+
+Contra un dominio con CrowdSec delante, usa siempre un `User-Agent` identificable: los clientes sin él
+disparan alertas.
+
+## Producción (photo-quiz.cmos486.es)
+
+- **Dónde**: LXC 139 del Proxmox (192.168.3.141), en `/root/photo-quiz`, Docker Compose. Desplegado
+  `feature/preguntas` @ `97822d5`. El repo del LXC solo va por detrás de `origin` en documentación.
+- **Ruta de red**: cliente → Caddy + CrowdSec (LXC 147, contenedores `argos-prod-caddy` y
+  `argos-prod-crowdsec`, AppSec/WAF activo) → contenedor :3001. No hay Cloudflare ni Zoraxy (LXC 130, parado) en
+  el camino. Sin hairpin NAT: desde la LAN el dominio solo funciona porque el DNS local lo resuelve a la IP de
+  Caddy (192.168.3.167). Efectos del WAF: bloquea con 403 peticiones con HTML tipo `<img onerror>` (p. ej. al
+  guardar una pregunta) y rutas como `/.env`, `/.git/config` o `..%2f`; los clientes sin `User-Agent` generan
+  alertas.
+- **Lotes base**: 4 lotes reales (Historia de la fotografía, Técnica y cámara, Fotógrafos famosos, Cultura y
+  curiosidades; 14 preguntas cada uno) cargados con un script externo desde un JSON (`text`, `options`,
+  `correct_index`) vía la API de admin. No están en el repo: si se pierde `quiz.db`, restaura la copia de
+  seguridad o vuelve a crearlos desde ese JSON.
+- `MAX_UPLOAD_MB` no está en el `.env` de producción (vale 5).
+
+### Resultados de QA (2026-12-08, commit 97822d5)
+
+Batería completa contra producción por la URL pública (DNS local), ventana 11:46–11:53 UTC: partida mixta de
+14 fotos + 14 preguntas con 14 jugadores (11 sockets + iPhone 13, Pixel 7 y móvil 3G emulados en Chromium),
+más modos `photos` y `questions`, CRUD de lotes, validaciones, subidas, exposición y usuarios torpes (recargas,
+cortes de red, móvil congelado, doble toque, entradas tardías y datos inválidos). Limpieza verificada: estado,
+tablas y hash de los lotes reales idénticos antes y después; 0 reinicios.
+
+**Veredicto: apta para el evento.** Ninguna fuga de respuestas ni de `author_id`, 0 puntuaciones erróneas,
+ningún punto perdido al reconectar.
+
+Métricas: 608/608 acks de socket (p50 6 ms, p95 11 ms, máx. 16 ms); 79/79 acks en navegador (p50 79 ms); móvil
+3G, clic→confirmación máx. 86 ms; solo WebSocket, 0 desconexiones no provocadas; CPU del contenedor media 1,9 %,
+pico 12,4 %; RAM media 25 MiB, pico 49 MiB; hasta 57 conexiones TCP; subida de fotos de 2,5–3,5 MB en
+0,27–0,36 s.
+
+| ID | Severidad | Hallazgo |
+|---|---|---|
+| D11 | media | Doble clic real en *Revelar* (120 ms) pulsa también *Siguiente*, que aparece en el mismo sitio: la ronda pasa a la siguiente sin mostrar la revelación. **Un solo clic.** |
+| E1 | media | Una subida de 0 bytes acaba en 502 de Caddy tras 6 s (sin reinicio). Un texto renombrado a `.jpg` se acepta (solo se mira la extensión). |
+| A3 | menor | Recorte silencioso de texto y opciones; nombres de lote repetidos; HTML con `onerror` lo bloquea el WAF (403, el panel dice «Error al guardar»). |
+| E2 | menor | JSON malformado y cuerpos > 1 MB devuelven 500 (deberían ser 400/413); `/api/nope` sirve la SPA; `X-Powered-By: Express`, sin HSTS ni CSP. |
+| — | obs. | Un panel admin abierto antes de subir fotos muestra «0 fotos» hasta recargar. |
+
+### Límites conocidos
+
+- Dos jugadores con el mismo nombre salen dos veces en el ranking; se pueden **fusionar** desde el panel.
+- Un corte sucio (móvil sin red o congelado) tarda ~22–35 s en detectarse (ping 25 s + timeout 20 s): mientras,
+  el jugador cuenta como conectado y el «X/Y» lo incluye (p. ej. 23/24).
+- Controles de texto (`\u0000`, tabuladores) en el nombre se guardan tal cual.
+
+### Checklist antes del evento
+
+1. Copia de seguridad de `data/` (los tres ficheros de la BD) y de `photos/`.
+2. `docker compose ps` sano y `docker compose logs --tail 40` sin errores.
+3. Panel admin: autores y fotos cargados (recargar la página tras subir), URL pública correcta en Ajustes, QR
+   visible en la TV.
+4. Lotes de preguntas presentes (4 base); en *Juego*, elegir modo, preguntas y *Igualar a fotos* si es mixto.
+5. Partida de prueba con 2 móviles y *Resetear* (los lotes se conservan).
+6. Quien lleve el admin: **un solo clic** en *Revelar* y *Siguiente*.
+7. Pedir a los jugadores un nombre único; fusionar duplicados si aparecen.
