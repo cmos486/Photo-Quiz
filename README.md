@@ -380,9 +380,20 @@ móvil; el móvil anima la llegada a 3. No da puntos.
 
 ### Reacciones
 
-- En el móvil, barra con 😂 😮 😍 👏 🎄, visible solo con la ronda revelada y durante el podio y el ranking
-  (`state` `revealed` o `finished`); oculta mientras se vota o se responde.
-- Socket `reaction { emoji }`: el servidor exige jugador unido, emoji de la lista, fase permitida y Reacciones
+- En el móvil, la línea «Envía una reacción a la pantalla» y una barra de emojis, visibles solo con la ronda
+  revelada y durante el podio y el ranking (`state` `revealed` o `finished`); ocultas mientras se vota o se
+  responde. Emojis (`REACTIONS_BASE` / `REACTIONS_THEME` en `server.js`):
+
+  | Temática  | Emojis                                  |
+  |-----------|-----------------------------------------|
+  | Siempre   | 😂 😮 😍 👏 🙈 📸                         |
+  | Navidad   | los fijos + 🎄 🎅 🎁 ⛄                   |
+  | Halloween | los fijos + 🎃 👻 🦇 🕷️                   |
+  | Ninguna   | solo los fijos                          |
+
+  Seis por fila (los de la temática en una segunda fila), botones de 48 px, sin scroll horizontal en móvil.
+  Al cambiar la temática en Ajustes la barra se actualiza sin recargar (va en `reactions.emojis` del estado).
+- Socket `reaction { emoji }`: el servidor exige jugador unido, emoji de la lista (fijos + los de la temática activa; uno de otra temática se descarta), fase permitida y Reacciones
   activadas, y limita a **1 cada 1,5 s por jugador** y **10 por segundo** en total. Lo demás se descarta sin
   respuesta. No se guarda nada. Solo la TV (sala `tv`, `tv_join`) recibe `reaction { emoji, name }`.
 - La TV hace subir el emoji por los **bordes laterales** con el nombre pequeño (texto, nunca HTML) y lo

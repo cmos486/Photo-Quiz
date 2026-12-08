@@ -1,5 +1,14 @@
 # Changelog — rama review-evento
 
+## Reacciones por temática
+
+- Móvil: línea «Envía una reacción a la pantalla» sobre la barra; botones de 48 px, seis por fila, sin scroll
+  horizontal.
+- Emojis: fijos 😂 😮 😍 👏 🙈 📸 más los de la temática activa (Navidad 🎄 🎅 🎁 ⛄, Halloween 🎃 👻 🦇 🕷️). El
+  servidor acepta solo esa unión; cambiar la temática actualiza la barra en caliente. Límites y fases, igual.
+- Pruebas: `test-fun.js` y `test-fun-browser.js` cubren texto, listas por temática, cambio en caliente, rechazo de
+  emojis de otra temática y llegada a la TV.
+
 ## Textos del jugador para fotos y preguntas
 
 - Portada («Fotos y preguntas: acierta y suma puntos») y «Cómo se juega» del lobby genéricos: en cada ronda una

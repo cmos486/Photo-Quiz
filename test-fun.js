@@ -352,9 +352,40 @@ async function play(players, plan, opts = {}) {
   check(reactions().length - before === 10, `tope global: 10 de 14 en el mismo segundo (${reactions().length - before})`);
   // Name is plain text from the DB (sanitised on join), never interpreted
   const evil = client('player', 'Eve<script>x</script>'); await evil.ready; await sleep(1200);
-  react(evil, '🎄'); await sleep(200);
+  react(evil, '📸'); await sleep(200);
   const er = reactions().pop();
-  check(er && er.data.emoji === '🎄' && !/[<>]/.test(er.data.name), 'el nombre llega como texto sin etiquetas', er && er.data);
+  check(er && er.data.emoji === '📸' && !/[<>]/.test(er.data.name), 'el nombre llega como texto sin etiquetas', er && er.data);
+
+  // Emoji set: the fixed one plus the active theme's; a theme change applies live (state broadcast)
+  const FIXED = ['😂', '😮', '😍', '👏', '🙈', '📸'];
+  const XMAS = ['🎄', '🎅', '🎁', '⛄'], HALLOWEEN = ['🎃', '👻', '🦇', '🕷️'];
+  const theme0 = (await pub()).theme;
+  const lastEmojis = (c) => { const st = c.events.filter(e => e.ev === 'state_update').pop(); return st && st.data.reactions && st.data.reactions.emojis; };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const byTheme = { none: FIXED, navidad: [...FIXED, ...XMAS], halloween: [...FIXED, ...HALLOWEEN] };
+  for (const [t, list] of Object.entries(byTheme)) {
+    await api('POST', '/api/admin/theme', { theme: t }); await sleep(300);
+    check(same((await pub()).reactions.emojis, list), `temática ${t}: /api/state lleva ${list.join(' ')}`);
+    check(same(lastEmojis(R[1]), list), `temática ${t}: el móvil recibe la lista nueva sin recargar`);
+  }
+  // Fixed set + Navidad: a Christmas emoji is accepted, a Halloween one is dropped silently
+  await api('POST', '/api/admin/theme', { theme: 'navidad' }); await sleep(1600);
+  let n0 = reactions().length;
+  react(R[1], '🎅'); await sleep(250);
+  check(reactions().length === n0 + 1 && reactions().pop().data.emoji === '🎅', 'Navidad: 🎅 aceptado');
+  await sleep(1600); n0 = reactions().length;
+  react(R[1], '🎃'); await sleep(250);
+  check(reactions().length === n0, 'Navidad: 🎃 (de Halloween) rechazado');
+  await api('POST', '/api/admin/theme', { theme: 'halloween' }); await sleep(1600); n0 = reactions().length;
+  react(R[1], '🕷️'); await sleep(250);
+  check(reactions().length === n0 + 1, 'Halloween: 🕷️ aceptado');
+  await sleep(1600); n0 = reactions().length;
+  react(R[1], '🎄'); await sleep(250);
+  check(reactions().length === n0, 'Halloween: 🎄 (de Navidad) rechazado');
+  await api('POST', '/api/admin/theme', { theme: 'none' }); await sleep(1600); n0 = reactions().length;
+  react(R[1], '🎄'); await sleep(250);
+  check(reactions().length === n0, 'sin temática: 🎄 rechazado');
+  await api('POST', '/api/admin/theme', { theme: theme0 });
   await api('POST', '/api/admin/fx', { reactions: false }); await sleep(1600);
   const b2 = reactions().length;
   react(R[0], '😍'); await sleep(200);

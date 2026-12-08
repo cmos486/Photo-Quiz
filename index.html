@@ -1006,7 +1006,7 @@
 
         <div class="bg-white rounded-xl shadow p-4" data-testid="help-fun">
           <h2 class="font-bold text-gray-800 mb-2">🏆 Podio, sonido, reacciones y recuerdos</h2>
-          <p><b>Podio</b>: al terminar, la TV muestra un podio con «?» y nadie (ni TV, ni móviles, ni este panel) ve las puntuaciones; ya en la última revelación se ocultan. Pulsa <b>Revelar siguiente puesto</b> para el 3º, el 2º y el 1º (redoble, el escalón sube y confeti en el 1º) y luego <b>Ver ranking completo</b>. Los empatados comparten escalón; con menos de 3 puntuaciones distintas hay menos escalones. Cada jugador ve «Has quedado Nº» en el móvil cuando sale su escalón, y el resto al salir el 1º, junto con su <b>resumen</b> (puesto, puntos, aciertos, racha máxima y aciertos en fotos y en preguntas). <b>Efectos de sonido</b>: solo en la TV, se activan con el mismo clic que la música y se ajustan en <i>Ajustes → Diversión</i>. <b>Reacciones</b>: al revelar, en el ranking y en el podio los móviles pueden mandar emojis que suben por los lados de la TV (se pueden desactivar en Ajustes). <b>Racha</b>: «🔥 N» junto al nombre con 2 o más aciertos seguidos; no da puntos. <b>Galería</b>: tras el podio, «Crear enlace de galería» (abajo en <i>Juego</i>) da un enlace de 7 días, revocable, con las fotos, su autor, sus puntos y el podio, sin preguntas ni lista de jugadores.</p>
+          <p><b>Podio</b>: al terminar, la TV muestra un podio con «?» y nadie (ni TV, ni móviles, ni este panel) ve las puntuaciones; ya en la última revelación se ocultan. Pulsa <b>Revelar siguiente puesto</b> para el 3º, el 2º y el 1º (redoble, el escalón sube y confeti en el 1º) y luego <b>Ver ranking completo</b>. Los empatados comparten escalón; con menos de 3 puntuaciones distintas hay menos escalones. Cada jugador ve «Has quedado Nº» en el móvil cuando sale su escalón, y el resto al salir el 1º, junto con su <b>resumen</b> (puesto, puntos, aciertos, racha máxima y aciertos en fotos y en preguntas). <b>Efectos de sonido</b>: solo en la TV, se activan con el mismo clic que la música y se ajustan en <i>Ajustes → Diversión</i>. <b>Reacciones</b>: al revelar, en el ranking y en el podio los móviles pueden mandar emojis que suben por los lados de la TV (se pueden desactivar en Ajustes). Siempre 😂 😮 😍 👏 🙈 📸, más los de la temática: Navidad 🎄 🎅 🎁 ⛄, Halloween 🎃 👻 🦇 🕷️ (al cambiar la temática, los móviles se actualizan solos). <b>Racha</b>: «🔥 N» junto al nombre con 2 o más aciertos seguidos; no da puntos. <b>Galería</b>: tras el podio, «Crear enlace de galería» (abajo en <i>Juego</i>) da un enlace de 7 días, revocable, con las fotos, su autor, sus puntos y el podio, sin preguntas ni lista de jugadores.</p>
         </div>
 
         <div class="bg-white rounded-xl shadow p-4">
@@ -1231,13 +1231,17 @@
           </div>
 
           <!-- Reacciones: solo al revelar, en el ranking y en el podio (nunca mientras se vota) -->
-          <div x-show="reactionsVisible" class="h-24" aria-hidden="true"></div>
+          <div x-show="reactionsVisible" class="h-48" aria-hidden="true"></div>
           <div x-show="reactionsVisible" data-testid="reaction-bar"
-               class="fixed bottom-0 inset-x-0 z-40 flex justify-center gap-2 sm:gap-4 px-3 py-3 bg-white/90 border-t border-gray-200 shadow-lg pq-card">
-            <template x-for="e in reactions.emojis" :key="e">
-              <button @click="react(e)" :disabled="reactionCooldown" :aria-label="'Reaccionar ' + e"
-                      class="text-4xl w-14 h-14 rounded-full bg-gray-100 active:scale-90 transition disabled:opacity-40" x-text="e"></button>
-            </template>
+               class="fixed bottom-0 inset-x-0 z-40 px-3 pt-2 pb-3 bg-white/90 border-t border-gray-200 shadow-lg pq-card">
+            <p class="text-center text-sm text-gray-500 mb-2" data-testid="reaction-hint">Envía una reacción a la pantalla</p>
+            <!-- Six per row (fixed set on one row, theme set on a second one): no horizontal scroll on phones -->
+            <div class="flex flex-wrap justify-center gap-2 max-w-[22rem] mx-auto">
+              <template x-for="e in reactions.emojis" :key="e">
+                <button @click="react(e)" :disabled="reactionCooldown" :aria-label="'Reaccionar ' + e"
+                        class="text-3xl w-12 h-12 rounded-full bg-gray-100 active:scale-90 transition disabled:opacity-40" x-text="e"></button>
+              </template>
+            </div>
           </div>
 
           <!-- Racha: animación corta al llegar a 3 aciertos seguidos -->

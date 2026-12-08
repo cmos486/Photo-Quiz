@@ -191,7 +191,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS gallery_links (
 const GALLERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Emoji reactions from the phones to the TV (never stored). Only while revealing / ranking / podium.
 addColumnIfMissing('session', 'reactions_enabled', 'INTEGER DEFAULT 1');
-const REACTIONS = ['😂', '😮', '😍', '👏', '🎄'];
+// Reactions: a fixed set plus the active theme's set (the theme can change live)
+const REACTIONS_BASE = ['😂', '😮', '😍', '👏', '🙈', '📸'];
+const REACTIONS_THEME = { navidad: ['🎄', '🎅', '🎁', '⛄'], halloween: ['🎃', '👻', '🦇', '🕷️'], none: [] };
+const reactionList = (session) => [...REACTIONS_BASE, ...(REACTIONS_THEME[session.theme] || [])];
 const REACTION_PLAYER_MS = 1500;  // at most one reaction per player every 1.5 s
 const REACTION_GLOBAL_PER_S = 10; // and at most 10 per second to the TV, all players together
 const reactionsOpen = (session) => session.state === 'revealed' || session.state === 'finished';
@@ -199,7 +202,7 @@ const reactionsOpen = (session) => session.state === 'revealed' || session.state
 addColumnIfMissing('session', 'sfx_enabled', 'INTEGER DEFAULT 1');
 addColumnIfMissing('session', 'sfx_volume', 'INTEGER DEFAULT 60'); // 0..100
 const sfxInfo = (session) => ({ enabled: !!session.sfx_enabled, volume: session.sfx_volume ?? 60 });
-const reactionsInfo = (session) => ({ enabled: !!session.reactions_enabled, open: reactionsOpen(session), emojis: REACTIONS });
+const reactionsInfo = (session) => ({ enabled: !!session.reactions_enabled, open: reactionsOpen(session), emojis: reactionList(session) });
 const pointsDefaults = (session = stmts.getSession.get()) => ({
   photo: session.default_photo_points ?? POINTS.DEFAULT,
   question: session.default_question_points ?? POINTS.DEFAULT,
@@ -1833,8 +1836,9 @@ io.on('connection', (socket) => {
   socket.on('reaction', safeHandler('reaction', (payload) => {
     if (!socket.playerId) return;
     const emoji = payload && payload.emoji;
-    if (typeof emoji !== 'string' || !REACTIONS.includes(emoji)) return;
+    if (typeof emoji !== 'string') return;
     const session = stmts.getSession.get();
+    if (!reactionList(session).includes(emoji)) return;
     if (!session.reactions_enabled || !reactionsOpen(session)) return;
     const now = Date.now();
     if (now - (reactionLast.get(socket.playerId) || 0) < REACTION_PLAYER_MS) return;

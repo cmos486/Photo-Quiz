@@ -9,7 +9,8 @@
  *
  *  - podio paso a paso en TV, admin y móvil (capturas de cada paso), doble clic = un solo paso,
  *    «Has quedado Nº» en el móvil al salir su escalón, confeti y ranking completo al final
- *  - barra de reacciones solo al revelar / en el podio (nunca votando) y emojis en la TV
+ *  - barra de reacciones solo al revelar / en el podio (nunca votando) y emojis en la TV; texto «Envía una
+ *    reacción a la pantalla», emojis fijos + los de la temática (cambio en caliente), sin scroll horizontal
  *  - racha «🔥 N» en la TV y en el móvil, animación al llegar a 3
  *  - resumen post-partida en el móvil
  *  - galería con token válido e inválido
@@ -133,6 +134,41 @@ const adminState = async () => (await api('GET', '/api/state')).data;
       const box = await tv.locator('[data-testid=tv-reaction]').first().boundingBox();
       check(box && (box.x + box.width < 1366 * 0.2 || box.x > 1366 * 0.8), 'TV: la reacción va por un borde, no por el centro', box);
       await shot(tv, '01-tv-reaccion-racha'); await shot(marco, '02-movil-reaccion');
+      // Hint, emoji set by theme (live), two rows without horizontal scroll on iPhone 13 and Pixel 7
+      check((await lucia.textContent('[data-testid=reaction-hint]')).trim() === 'Envía una reacción a la pantalla', 'móvil: «Envía una reacción a la pantalla» sobre la barra');
+      const barEmojis = () => lucia.locator('[data-testid=reaction-bar] button').allTextContents();
+      const theme0 = (await adminState()).theme;
+      const sets = { none: '😂😮😍👏🙈📸', navidad: '😂😮😍👏🙈📸🎄🎅🎁⛄', halloween: '😂😮😍👏🙈📸🎃👻🦇🕷️' };
+      for (const [t, list] of Object.entries(sets)) {
+        await api('POST', '/api/admin/theme', { theme: t });
+        const ok = await lucia.waitForFunction((l) => [...document.querySelectorAll('[data-testid=reaction-bar] button')].map(b => b.textContent).join('') === l, list, { timeout: 3000 }).then(() => true, () => false);
+        check(ok, `temática ${t} en caliente: barra ${list}`, await barEmojis());
+        for (const [dev, vp] of [['iPhone 13', { width: 390, height: 664 }], ['Pixel 7', { width: 412, height: 839 }]]) {
+          await lucia.setViewportSize(vp); await sleep(150);
+          const m = await lucia.evaluate(() => {
+            const bs = [...document.querySelectorAll('[data-testid=reaction-bar] button')].map(b => b.getBoundingClientRect());
+            return { rows: new Set(bs.map(r => Math.round(r.top))).size, minSize: Math.min(...bs.map(r => Math.min(r.width, r.height))),
+              inside: bs.every(r => r.left >= 0 && r.right <= innerWidth), hScroll: document.documentElement.scrollWidth > innerWidth };
+          });
+          check(m.rows === (t === 'none' ? 1 : 2) && m.minSize >= 44 && m.inside && !m.hScroll, `${t} en ${dev}: ${m.rows} fila(s), botones ≥ 44 px, sin scroll horizontal`, m);
+          if (t === 'navidad') await shot(lucia, `02b-movil-reacciones-navidad-${dev.replace(' ', '')}`);
+        }
+        if (t === 'navidad') {
+          await sleep(1600);
+          await marco.click('[data-testid=reaction-bar] button:has-text("🎅")');
+          await sleep(500);
+          check((await tv.locator('[data-testid=tv-reaction]').allTextContents()).some(x => x.includes('🎅')), 'TV: llega 🎅 de Navidad');
+          await shot(tv, '02c-tv-reaccion-navidad');
+        }
+        if (t === 'halloween') {
+          await sleep(1600);
+          await marco.click('[data-testid=reaction-bar] button:has-text("👻")');
+          await sleep(500);
+          check((await tv.locator('[data-testid=tv-reaction]').allTextContents()).some(x => x.includes('👻')), 'TV: llega 👻 de Halloween');
+        }
+      }
+      await api('POST', '/api/admin/theme', { theme: theme0 });
+      await lucia.setViewportSize(devices['Pixel 7'].viewport);
     }
     if (r === 2) {
       check(await lucia.isVisible('[data-testid=streak-burst]'), 'móvil: animación al llegar a 3 aciertos seguidos');
@@ -151,7 +187,7 @@ const adminState = async () => (await api('GET', '/api/state')).data;
   const placesShown = () => tv.locator('[data-testid=podium-names]').count();
   check((await tv.locator('[data-testid^=podium-step-]').count()) === 3 && (await placesShown()) === 0, 'TV: podio vacío con «?» en 3 escalones');
   check((await tv.locator('text=?').count()) >= 3, 'TV: tres «?»');
-  check(await lucia.isVisible('[data-testid=player-podium-wait]'), 'móvil: «¡Mira la pantalla!» sin puesto');
+  check(await lucia.waitForSelector('[data-testid=player-podium-wait]', { state: 'visible', timeout: 3000 }).then(() => true, () => false), 'móvil: «¡Mira la pantalla!» sin puesto');
   await shot(tv, '05-tv-podio-vacio'); await shot(adm, '06-admin-podio'); await shot(lucia, '07-movil-podio-espera');
 
   // 3rd place, with a double click on the button
