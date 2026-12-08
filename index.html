@@ -275,6 +275,7 @@
                class="absolute top-4 left-1/2 -translate-x-1/2 text-white text-lg bg-black/60 px-4 py-1 rounded-full"
                x-text="(currentPhotoIndex >= totalPhotos - 1 ? 'Ranking final en ' : 'Siguiente ronda en ') + autoSecondsLeft + ' s'"></div>
           <div class="flex-1 flex flex-col items-center justify-center max-w-6xl w-full mx-auto">
+            <div x-show="roundPoints" data-testid="points-badge" class="pq-points-badge mb-6 bg-amber-400 text-gray-950 font-extrabold rounded-2xl shadow-2xl px-6 py-2 text-4xl tracking-wide" x-text="pointsBadge"></div>
             <h2 class="text-5xl font-bold text-center leading-tight mb-10 pq-title" x-text="question.text"></h2>
             <div class="grid grid-cols-2 gap-5 w-full">
               <template x-for="(opt, i) in question.options" :key="i">
@@ -299,6 +300,7 @@
                   <div class="flex items-center gap-2 bg-gray-800 px-3 py-2 rounded-lg" :class="i < 3 ? 'ring-2 ring-amber-400' : ''">
                     <span class="text-lg font-bold w-7 text-center shrink-0" x-text="i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1)"></span>
                     <span class="flex-1 truncate" x-text="p.name"></span>
+                    <span x-show="roundAwards && roundAwards[p.id] > 0" data-testid="round-award" class="font-bold text-green-400 shrink-0" x-text="'+' + (roundAwards ? roundAwards[p.id] : '')"></span>
                     <span class="font-bold text-amber-400 shrink-0" x-text="p.score + ' pts'"></span>
                   </div>
                 </template>
@@ -314,6 +316,7 @@
           <!-- Photo -->
           <div class="flex-1 flex items-center justify-center p-4 bg-black relative">
             <img :src="currentPhotoUrl" class="max-h-[70vh] max-w-full object-contain rounded-lg shadow-2xl" x-show="currentPhotoUrl">
+            <div x-show="roundPoints" data-testid="points-badge" class="pq-points-badge absolute top-20 right-6 bg-amber-400 text-gray-950 font-extrabold rounded-2xl shadow-2xl px-6 py-2 text-4xl tracking-wide" x-text="pointsBadge"></div>
             <!-- Photo counter overlay -->
             <div class="absolute top-4 right-6 text-gray-400 text-sm bg-black/60 px-3 py-1 rounded-full">
               <span x-text="roundLabel"></span> <span x-text="currentPhotoIndex + 1"></span> / <span x-text="totalPhotos"></span>
@@ -351,6 +354,7 @@
           <!-- Photo with author reveal -->
           <div class="flex-1 flex items-center justify-center p-4 bg-black relative">
             <img :src="currentPhotoUrl" class="max-h-[55vh] max-w-full object-contain rounded-lg shadow-2xl">
+            <div x-show="roundPoints" data-testid="points-badge" class="pq-points-badge absolute top-20 right-6 bg-amber-400 text-gray-950 font-extrabold rounded-2xl shadow-2xl px-6 py-2 text-4xl tracking-wide" x-text="pointsBadge"></div>
             <div class="absolute top-4 right-6 text-gray-400 text-sm bg-black/60 px-3 py-1 rounded-full">
               <span x-text="roundLabel"></span> <span x-text="currentPhotoIndex + 1"></span> / <span x-text="totalPhotos"></span>
             </div>
@@ -371,6 +375,7 @@
                        :class="i < 3 ? 'ring-2 ring-amber-400' : ''">
                     <span class="text-lg font-bold w-7 text-center shrink-0" x-text="i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1)"></span>
                     <span class="flex-1 truncate" x-text="p.name"></span>
+                    <span x-show="roundAwards && roundAwards[p.id] > 0" data-testid="round-award" class="font-bold text-green-400 shrink-0" x-text="'+' + (roundAwards ? roundAwards[p.id] : '')"></span>
                     <span class="font-bold text-amber-400 shrink-0" x-text="p.score + ' pts'"></span>
                   </div>
                 </template>
@@ -512,6 +517,11 @@
                   <template x-for="photo in getAuthorPhotos(author.id)" :key="photo.id">
                     <div class="relative group">
                       <img :src="photo.url" class="w-20 h-20 object-cover rounded-lg">
+                      <label class="absolute bottom-0.5 left-0.5 bg-white/90 rounded px-1 text-[11px] text-gray-700 flex items-center gap-0.5" title="Puntos de esta foto">
+                        <input type="number" :min="pointsLimits.min" :max="pointsLimits.max" step="1" :value="photo.points"
+                               @change="setPhotoPoints(photo, $event.target)" data-testid="photo-points"
+                               class="w-8 bg-transparent text-center font-bold p-0 border-0">pts
+                      </label>
                       <button @click="deletePhoto(photo.id)" x-show="gameState === 'lobby'"
                               class="absolute -top-1 -right-1 bg-red-500 text-white rounded-full w-5 h-5 text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition">
                         ✕
@@ -632,6 +642,13 @@
             </div>
             <p class="mt-2 text-sm font-medium text-gray-700" x-text="startSummary" data-testid="start-summary"></p>
             <p x-show="startWarning" class="text-sm text-amber-700" x-text="startWarning" data-testid="start-warning"></p>
+            <div class="flex flex-wrap items-center gap-3 mt-2 text-sm">
+              <label class="flex items-center gap-1"><input type="checkbox" x-model="speedMode" data-testid="speed-mode"> Modo rápido (más rápido = más puntos)</label>
+              <label x-show="speedMode" class="flex items-center gap-1">Ventana (s)
+                <input type="number" :min="speedLimits.min" :max="speedLimits.max" step="1" x-model="speedWindow" class="w-20 border rounded px-2 py-1" data-testid="speed-window">
+              </label>
+            </div>
+            <p x-show="speedWindowError" class="text-sm text-red-600" x-text="speedWindowError"></p>
           </div>
           <p x-show="autoMode === 'auto' && autoPending" class="text-sm text-amber-700 mb-2"
              x-text="autoPending && autoPending.action === 'next'
@@ -668,6 +685,7 @@
           <div x-show="gameState === 'playing' || gameState === 'revealed'" class="mt-3 text-sm text-gray-500">
             <span x-text="roundLabel"></span> <span x-text="currentPhotoIndex + 1"></span> de <span x-text="totalPhotos"></span>
             — <span x-text="totalVoters"></span>/<span x-text="totalPlayers"></span> <span x-text="itemType === 'question' ? 'respuestas recibidas' : 'votos recibidos'"></span>
+            — <span class="font-medium text-amber-700" data-testid="admin-round-points" x-text="pointsBadge"></span>
             <div x-show="itemType === 'question' && question" class="mt-1 text-gray-700">
               🧠 <span class="font-medium" x-text="question ? question.text : ''"></span>
               <span x-show="questionReveal" class="text-green-700" x-text="' → ' + correctOptionText"></span>
@@ -719,7 +737,7 @@
                   <div class="flex items-start gap-2">
                     <span class="text-gray-400" x-text="(qi + 1) + '.'"></span>
                     <div class="flex-1">
-                      <p class="font-medium text-gray-800" x-text="q.text"></p>
+                      <p class="font-medium text-gray-800"><span x-text="q.text"></span> <span class="ml-1 text-xs font-bold text-amber-700 bg-amber-100 rounded px-1.5 py-0.5" data-testid="question-points" x-text="q.points + ' pts'"></span></p>
                       <p class="text-gray-500">
                         <template x-for="(o, oi) in q.options" :key="oi">
                           <span class="mr-3" :class="oi === q.correctIndex ? 'text-green-700 font-bold' : ''" x-text="optionLetters[oi] + ') ' + o + (oi === q.correctIndex ? ' ✔' : '')"></span>
@@ -751,6 +769,9 @@
                 </div>
               </template>
               <button x-show="qForm.options.length < 4" @click="qForm.options.push('')" class="text-indigo-600 text-xs mb-2">+ opción</button>
+              <label class="flex items-center gap-2 mb-2">Puntos
+                <input type="number" :min="pointsLimits.min" :max="pointsLimits.max" step="1" x-model="qForm.points" class="w-20 border rounded-lg px-2 py-1" data-testid="question-points-input">
+              </label>
               <p class="text-xs text-gray-500 mb-2">Marca con el círculo la opción correcta (2 a 4 opciones).</p>
               <p x-show="qFormError" class="text-red-600 mb-2" x-text="qFormError"></p>
               <div class="flex gap-2">
@@ -825,13 +846,14 @@
             <li>Crea los <b>autores</b> y sube sus fotos (máx. <span x-text="maxUploadMB"></span> MB por foto).</li>
             <li>Abre la <b>TV</b> (<code>?view=tv</code>) en la pantalla grande. Los jugadores escanean el QR y ponen su nombre; los ves en «Jugadores».</li>
             <li><b>Empezar</b>: las fotos se barajan. Cada uno vota en su móvil quién hizo la foto.</li>
-            <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final. Acierto = +3 puntos. La partida queda en <i>Estadísticas</i>.</li>
+            <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final. Cada acierto suma los puntos de esa ronda (<span x-text="pointsLimits.default"></span> por defecto, de <span x-text="pointsLimits.min"></span> a <span x-text="pointsLimits.max"></span>: se cambian en cada foto y en cada pregunta). La partida queda en <i>Estadísticas</i>.</li>
+            <li><b>Modo rápido</b> (opcional, al empezar): una respuesta correcta vale el 100 % de los puntos si llega al instante y baja hasta el 50 % al final de la <i>ventana</i> (<span x-text="speedLimits.default"></span> s por defecto); después, el 50 %. Mínimo 1 punto. Fallar da 0. No hay cuenta atrás: tú sigues decidiendo cuándo revelar. En pantalla se ve «HASTA N PUNTOS».</li>
           </ol>
         </div>
 
         <div class="bg-white rounded-xl shadow p-4">
           <h2 class="font-bold text-gray-800 mb-2">🧠 Modos de juego</h2>
-          <p>Antes de empezar, en <i>Juego</i> eliges el modo: <b>📷 Solo fotos</b> (lo de siempre), <b>🔀 Fotos + preguntas</b> (alterna foto y pregunta; lo que sobre va al final) o <b>🧠 Solo preguntas</b> (no hacen falta autores ni fotos). Las preguntas salen de los <b>lotes</b> que marques, que se preparan en la pestaña <i>🧠 Preguntas</i> y no se borran al resetear. Cada pregunta se juega igual que una foto: Revelar → Siguiente, +3 por acierto en el mismo ranking.</p>
+          <p>Antes de empezar, en <i>Juego</i> eliges el modo: <b>📷 Solo fotos</b> (lo de siempre), <b>🔀 Fotos + preguntas</b> (alterna foto y pregunta; lo que sobre va al final) o <b>🧠 Solo preguntas</b> (no hacen falta autores ni fotos). Las preguntas salen de los <b>lotes</b> que marques, que se preparan en la pestaña <i>🧠 Preguntas</i> y no se borran al resetear. Cada pregunta se juega igual que una foto: Revelar → Siguiente, y sus puntos suman en el mismo ranking.</p>
           <p class="mt-2"><b>Elegir qué preguntas y cuántas:</b> al marcar un lote se despliegan sus preguntas, todas marcadas; desmarca las que no quieras (o usa <i>Todas</i> / <i>Ninguna</i>). En <i>Usar solo N preguntas</i> limitas cuántas se juegan (vacío = todas las marcadas) y <i>Igualar a fotos</i> pone tantas como fotos, para que en el modo mixto no sobre nada. Con <i>Orden aleatorio</i> se barajan y se cogen N al azar; sin él se respeta el orden de los lotes y de sus preguntas. El resumen muestra cuántas rondas saldrán.</p>
         </div>
 
@@ -1060,7 +1082,7 @@
               <ul class="space-y-3 text-gray-800 text-lg leading-snug">
                 <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">📺</span><span>Mira la <b x-text="mode === 'questions' ? 'pregunta' : 'foto'">foto</b> en la pantalla grande</span></li>
                 <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">👆</span><span x-show="mode !== 'questions'">Aquí, toca <b>quién crees</b> que la hizo</span><span x-show="mode === 'questions'">Aquí, toca la <b>respuesta</b> correcta</span></li>
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🏆</span><span><b>+3 puntos</b> por acierto</span></li>
+                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🏆</span><span><b>Puntos</b> por acierto: los que diga cada ronda<span x-show="gameSpeedMode"> (cuanto antes, más)</span></span></li>
               </ul>
             </div>
           </div>
@@ -1069,6 +1091,7 @@
           <div x-show="gameState === 'playing' && itemType === 'question'" data-testid="player-question">
             <div class="text-center mb-4 sm:mb-6">
               <p class="text-sm sm:text-base text-gray-500" x-text="'Ronda ' + (currentPhotoIndex + 1) + ' de ' + totalPhotos"></p>
+              <p x-show="roundPoints" data-testid="points-badge" class="inline-block mt-2 bg-amber-400 text-gray-950 font-extrabold rounded-xl px-3 py-1 text-base sm:text-lg" x-text="pointsBadge"></p>
               <p class="text-gray-800 font-bold mt-1 text-xl sm:text-2xl" x-text="question ? question.text : ''"></p>
             </div>
             <p x-show="voteError" class="text-center text-sm text-red-600 mb-3" x-text="voteError"></p>
@@ -1095,6 +1118,7 @@
           <div x-show="gameState === 'playing' && itemType !== 'question'">
             <div class="text-center mb-4 sm:mb-6">
               <p class="text-sm sm:text-base text-gray-500"><span x-text="mode === 'photos' ? 'Foto' : 'Ronda'"></span> <span x-text="currentPhotoIndex + 1"></span> de <span x-text="totalPhotos"></span></p>
+              <p x-show="roundPoints" data-testid="points-badge" class="inline-block mt-2 bg-amber-400 text-gray-950 font-extrabold rounded-xl px-3 py-1 text-base sm:text-lg" x-text="pointsBadge"></p>
               <p class="text-gray-700 font-medium mt-1 sm:text-lg">¿Quién hizo esta foto?</p>
               <p class="text-xs sm:text-sm text-gray-400 mt-1">Mira la foto en la pantalla TV</p>
             </div>
@@ -1139,7 +1163,7 @@
               <div>
                 <div class="text-5xl sm:text-6xl mb-3" x-text="lastVoteResult.correct ? '🎉' : '😅'"></div>
                 <p class="text-xl sm:text-2xl font-bold" :class="lastVoteResult.correct ? 'text-green-600' : 'text-red-500'"
-                   x-text="lastVoteResult.correct ? '¡Acertaste! +3 puntos' : 'Fallaste'"></p>
+                   x-text="lastVoteResult.correct ? '¡Acertaste! +' + lastVoteResult.points + (lastVoteResult.points === 1 ? ' punto' : ' puntos') : 'Fallaste'"></p>
                 <p class="text-gray-500 mt-2 sm:text-lg" x-text="'Era: ' + lastVoteResult.authorName"></p>
               </div>
             </template>
@@ -1381,7 +1405,15 @@
         batches: [],
         newBatchName: '',
         batchMsg: '',
-        qForm: { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null },
+        qForm: { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null, points: null },
+        // Points per round and speed mode. Limits are placeholders until /api/state sends the server's (pointsLimits, speedWindowLimits)
+        pointsLimits: { min: 1, max: 10, default: 3 },
+        speedLimits: { min: 5, max: 120, default: 20 },
+        roundPoints: null,     // base points of the current round
+        roundAwards: null,     // { playerId: points } once revealed
+        speedMode: false,      // admin: start panel checkbox; clients: current game's mode
+        speedWindow: null,     // start panel field; filled with the server default
+        gameSpeedMode: false,  // speed mode of the game being played (from the server)
         qFormError: '',
         startMode: 'photos',
         selectedBatchIds: [],
@@ -1475,6 +1507,7 @@
             : `Sobran ${diff} preguntas: se jugarán seguidas al final`;
         },
         get canStart() {
+          if (this.speedWindowError) return false;
           if (this.startMode === 'photos') return this.photos.length > 0;
           if (this.questionLimitError) return false;
           if (this.startMode === 'mixed') return this.photos.length > 0 && this.selectedQuestionCount > 0;
@@ -1494,8 +1527,28 @@
           if (i >= 0) this.excludedQuestionIds.splice(i, 1); else this.excludedQuestionIds.push(id);
         },
         // Ronda actual a partir de state_update o /api/state
+        get pointsBadge() {
+          const n = this.roundPoints;
+          if (!n) return '';
+          return (this.gameSpeedMode ? 'HASTA ' : 'VALE ') + n + (n === 1 ? ' PUNTO' : ' PUNTOS');
+        },
+        get speedWindowError() {
+          if (!this.speedMode) return '';
+          const v = Number(this.speedWindow);
+          return Number.isInteger(v) && v >= this.speedLimits.min && v <= this.speedLimits.max ? ''
+            : `La ventana debe ser un entero entre ${this.speedLimits.min} y ${this.speedLimits.max} s`;
+        },
+        applyLimits(d) {
+          if (d.pointsLimits) this.pointsLimits = { min: d.pointsLimits.MIN, max: d.pointsLimits.MAX, default: d.pointsLimits.DEFAULT };
+          if (d.speedWindowLimits) this.speedLimits = { min: d.speedWindowLimits.MIN, max: d.speedWindowLimits.MAX, default: d.speedWindowLimits.DEFAULT };
+          if (this.speedWindow === null) this.speedWindow = String(this.speedLimits.default);
+        },
         applyItem(d) {
           if (!d || d.itemIndex === undefined) return;
+          this.applyLimits(d);
+          this.roundPoints = d.roundPoints ?? null;
+          this.roundAwards = d.roundAwards || null;
+          this.gameSpeedMode = !!d.speedMode;
           this.mode = d.mode || 'photos';
           this.itemType = d.itemType || null;
           this.question = d.question || null;
@@ -1637,6 +1690,7 @@
             if (data.itemType === 'question') this.questionReveal = { correctIndex: data.correctIndex, counts: data.counts };
             else this.revealedAuthorName = data.authorName;
             this.ranking = data.ranking.sort((a, b) => b.score - a.score);
+            if (data.roundAwards) this.roundAwards = data.roundAwards;
           });
 
           this.socket.on('vote_result', (data) => {
@@ -1897,6 +1951,11 @@
             const v = String(this.questionLimit ?? '').trim();
             if (v !== '') body.questionCount = Number(v);
           }
+          if (this.speedMode) {
+            if (this.speedWindowError) { alert(this.speedWindowError); return; }
+            body.speedMode = true;
+            body.speedWindow = Number(this.speedWindow);
+          }
           const res = await this.adminFetch('/api/game/start', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
           });
@@ -1948,16 +2007,29 @@
           this.loadBatches();
         },
         newQuestion(b) {
-          this.qForm = { batchId: b.id, id: null, text: '', options: ['', '', '', ''], correctIndex: null };
+          this.qForm = { batchId: b.id, id: null, text: '', options: ['', '', '', ''], correctIndex: null, points: this.pointsLimits.default };
           this.qFormError = '';
         },
         editQuestion(b, q) {
-          this.qForm = { batchId: b.id, id: q.id, text: q.text, options: [...q.options], correctIndex: q.correctIndex };
+          this.qForm = { batchId: b.id, id: q.id, text: q.text, options: [...q.options], correctIndex: q.correctIndex, points: q.points };
           this.qFormError = '';
         },
         cancelQuestion() {
-          this.qForm = { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null };
+          this.qForm = { batchId: null, id: null, text: '', options: ['', '', '', ''], correctIndex: null, points: this.pointsLimits.default };
           this.qFormError = '';
+        },
+        validPoints(v) { return Number.isInteger(v) && v >= this.pointsLimits.min && v <= this.pointsLimits.max; },
+        get pointsError() { return `Los puntos deben ser un entero entre ${this.pointsLimits.min} y ${this.pointsLimits.max}`; },
+        // Admin: change one photo's points (a game in progress keeps the value it started with)
+        async setPhotoPoints(photo, input) {
+          const v = Number(input.value);
+          if (!this.validPoints(v)) { alert(this.pointsError); input.value = photo.points; return; }
+          const res = await this.adminFetch(`/api/photo/${photo.id}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ points: v }),
+          });
+          if (!res) return;
+          if (!res.ok) { try { alert((await res.json()).error); } catch { alert('Error al guardar'); } input.value = photo.points; return; }
+          photo.points = v;
         },
         removeOption(i) {
           this.qForm.options.splice(i, 1);
@@ -1966,12 +2038,13 @@
         },
         async saveQuestion() {
           const f = this.qForm;
-          const body = { text: f.text.trim(), options: f.options.map(o => o.trim()), correctIndex: f.correctIndex };
+          const body = { text: f.text.trim(), options: f.options.map(o => o.trim()), correctIndex: f.correctIndex, points: Number(f.points) };
           // Misma validación que el servidor
           if (!body.text) { this.qFormError = 'Escribe el texto de la pregunta'; return; }
           if (body.options.length < 2 || body.options.length > 4) { this.qFormError = 'Entre 2 y 4 opciones'; return; }
           if (body.options.some(o => !o)) { this.qFormError = 'Ninguna opción puede estar vacía (quita las que no uses)'; return; }
           if (!Number.isInteger(body.correctIndex) || body.correctIndex >= body.options.length) { this.qFormError = 'Marca la opción correcta'; return; }
+          if (!this.validPoints(body.points)) { this.qFormError = this.pointsError; return; }
           const res = await this.adminFetch(f.id ? `/api/admin/questions/${f.id}` : `/api/admin/batches/${f.batchId}/questions`, {
             method: f.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
           });
