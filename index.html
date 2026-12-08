@@ -947,10 +947,10 @@
             <li><b>Antes</b>: en <i>Ajustes</i>, «Borrar datos» deja la partida limpia (conserva el historial; «Borrar TODO» también borra el historial). Configura la <b>URL pública</b>: es la que lleva el QR de la TV.</li>
             <li>Crea los <b>autores</b> y sube sus fotos (máx. <span x-text="maxUploadMB"></span> MB por foto).</li>
             <li>Abre la <b>TV</b> (<code>?view=tv</code>) en la pantalla grande. Los jugadores escanean el QR y ponen su nombre; los ves en «Jugadores».</li>
-            <li><b>Empezar</b>: las fotos se barajan. Cada uno vota en su móvil quién hizo la foto.</li>
-            <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final. Cada acierto suma los puntos de esa ronda (<span x-text="pointsLimits.default"></span> por defecto, de <span x-text="pointsLimits.min"></span> a <span x-text="pointsLimits.max"></span>: se cambian en cada foto y en cada pregunta). La partida queda en <i>Estadísticas</i>.</li>
+            <li><b>Empezar</b>: las fotos se barajan. En cada ronda de foto, cada uno vota en su móvil quién hizo la foto; en cada ronda de pregunta, elige la respuesta (las rondas de pregunta funcionan igual en todo lo que sigue).</li>
+            <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final, tanto en fotos como en preguntas. Cada acierto suma los puntos de esa ronda (<span x-text="pointsLimits.default"></span> por defecto, de <span x-text="pointsLimits.min"></span> a <span x-text="pointsLimits.max"></span>: se cambian en cada foto y en cada pregunta). Al terminar llega el <b>podio</b> (ver abajo); la partida queda en <i>Estadísticas</i> cuando se revela el 1º.</li>
             <li><b>Dónde se cambian los puntos</b>: en cada miniatura de foto, junto a cada pregunta de la lista al elegir preguntas en <i>Juego</i> y en el formulario de <i>Preguntas</i> (los dos últimos son el mismo dato). En <i>Ajustes → Puntos por defecto</i> eliges lo que vale una foto al subirla y una pregunta nueva, y <b>Aplicar a todas</b> pone ese valor en todas las fotos o preguntas (pide confirmación con cuántas cambian; solo sin partida en curso). Lo que se ve al empezar es lo que vale la ronda: cambiarlo durante la partida no la afecta.</li>
-            <li><b>Modo rápido</b> (opcional, al empezar): una respuesta correcta vale el 100 % de los puntos si llega al instante y baja hasta el 50 % al final de la <i>ventana</i> (<span x-text="speedLimits.default"></span> s por defecto); después, el 50 %. Mínimo 1 punto. Fallar da 0. No hay cuenta atrás: tú sigues decidiendo cuándo revelar. En pantalla se ve «HASTA N PUNTOS».</li>
+            <li><b>Modo rápido</b> (opcional, al empezar): una respuesta correcta vale el 100 % de los puntos si llega al instante y baja hasta el 50 % al final de la <i>ventana</i> (<span x-text="speedLimits.default"></span> s por defecto); después, el 50 %. La ventana se puede cambiar al empezar, de <span x-text="speedLimits.min"></span> a <span x-text="speedLimits.max"></span> s. Mínimo 1 punto. Fallar da 0. No hay cuenta atrás: tú sigues decidiendo cuándo revelar. En pantalla se ve «HASTA N PUNTOS».</li>
           </ol>
         </div>
 
@@ -974,15 +974,15 @@
             <li>Marca como <b>destino</b> el que sigue jugando (normalmente el que está conectado, en verde).</li>
             <li>Marca <b>fusionar</b> en el duplicado (o duplicados) y pulsa <b>Fusionar</b>; confirma.</li>
           </ol>
-          <p class="mt-2">Se suman puntos y votos. Si ambos votaron la misma foto cuenta una sola vez. El duplicado desaparece de la lista y del ranking (TV y móviles al momento). Si su móvil vuelve, entra como el destino. Se puede hacer en cualquier momento, también a mitad de partida; no se puede deshacer.</p>
+          <p class="mt-2">Se suman puntos y votos, y también se mueven las respuestas de las preguntas. Si ambos votaron la misma foto (o respondieron la misma pregunta) cuenta una sola vez. El duplicado desaparece de la lista y del ranking (TV y móviles al momento). Si su móvil vuelve, entra como el destino. Se puede hacer en cualquier momento, también a mitad de partida; no se puede deshacer.</p>
         </div>
 
         <div class="bg-white rounded-xl shadow p-4">
           <h2 class="font-bold text-gray-800 mb-2">⚡ Modo manual o automático</h2>
           <ul class="list-disc pl-5 space-y-1">
-            <li><b>Manual</b> (por defecto): tú decides cuándo revelar y cuándo pasar de foto.</li>
-            <li><b>Automático</b>: cuando han votado <b>todos los jugadores conectados</b>, se revela solo; tras la <b>pausa</b> (<span x-text="autoDelay"></span> s) pasa a la siguiente, y tras la última, al ranking final.</li>
-            <li><b>Red de seguridad</b>: si alguien no vota, se revela igualmente al cumplirse el <b>tiempo máximo por foto</b> (<span x-text="autoTimeout"></span> s). Si alguien se va (se desconecta), deja de contar para «todos».</li>
+            <li><b>Manual</b> (por defecto): tú decides cuándo revelar y cuándo pasar de ronda.</li>
+            <li><b>Automático</b>, igual en rondas de foto y de pregunta: cuando han votado o respondido <b>todos los jugadores conectados</b>, se revela solo; tras la <b>pausa</b> (<span x-text="autoDelay"></span> s) pasa a la siguiente, y tras la última, al podio, que revela un puesto cada pausa (3º, 2º y 1º; el ranking completo lo pasas tú).</li>
+            <li><b>Red de seguridad</b>: si alguien no vota o no responde, la ronda (foto o pregunta) se revela igualmente al cumplirse el <b>tiempo máximo</b> (<span x-text="autoTimeout"></span> s). Si alguien se va (se desconecta), deja de contar para «todos».</li>
             <li><b>Siempre puedes intervenir</b>: Revelar, Siguiente y Terminar funcionan también en automático y se adelantan a la cuenta atrás.</li>
             <li>El interruptor de <i>Juego</i> cambia de modo en caliente: a manual detiene la cuenta atrás; a automático la retoma. Pausa y tiempo máximo, en <i>Ajustes</i>.</li>
           </ul>
@@ -997,9 +997,14 @@
           </ul>
         </div>
 
+        <div class="bg-white rounded-xl shadow p-4" data-testid="help-fun">
+          <h2 class="font-bold text-gray-800 mb-2">🏆 Podio, sonido, reacciones y recuerdos</h2>
+          <p><b>Podio</b>: al terminar, la TV muestra un podio con «?» y nadie (ni TV, ni móviles, ni este panel) ve las puntuaciones; ya en la última revelación se ocultan. Pulsa <b>Revelar siguiente puesto</b> para el 3º, el 2º y el 1º (redoble, el escalón sube y confeti en el 1º) y luego <b>Ver ranking completo</b>. Los empatados comparten escalón; con menos de 3 puntuaciones distintas hay menos escalones. Cada jugador ve «Has quedado Nº» en el móvil cuando sale su escalón, y el resto al salir el 1º, junto con su <b>resumen</b> (puesto, puntos, aciertos, racha máxima y aciertos en fotos y en preguntas). <b>Efectos de sonido</b>: solo en la TV, se activan con el mismo clic que la música y se ajustan en <i>Ajustes → Diversión</i>. <b>Reacciones</b>: al revelar, en el ranking y en el podio los móviles pueden mandar emojis que suben por los lados de la TV (se pueden desactivar en Ajustes). <b>Racha</b>: «🔥 N» junto al nombre con 2 o más aciertos seguidos; no da puntos. <b>Galería</b>: tras el podio, «Crear enlace de galería» (abajo en <i>Juego</i>) da un enlace de 7 días, revocable, con las fotos, su autor, sus puntos y el podio, sin preguntas ni lista de jugadores.</p>
+        </div>
+
         <div class="bg-white rounded-xl shadow p-4">
           <h2 class="font-bold text-gray-800 mb-2">🧹 Al acabar</h2>
-          <p>«Terminar» guarda la partida en el historial (una sola vez). Antes del próximo evento, <i>Ajustes</i> → «Borrar datos» para empezar limpio, o «Borrar TODO» si quieres vaciar también el historial. Son irreversibles.</p>
+          <p>La partida se guarda en el historial (una sola vez) al revelarse el 1º del podio, o al resetear o borrar datos si no se llega. Antes del próximo evento, <i>Ajustes</i> → «Borrar datos» para empezar limpio, o «Borrar TODO» si quieres vaciar también el historial. Son irreversibles.</p>
         </div>
       </div>
 
