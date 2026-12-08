@@ -577,10 +577,10 @@ disparan alertas.
 ## Producción (photo-quiz.cmos486.es)
 
 - **Dónde**: LXC 139 del Proxmox (192.168.3.141), en `/root/photo-quiz`, Docker Compose. Desplegado
-  `feature/preguntas` @ `6ac6fcc` (2026-12-08: «Cómo se juega» en el lobby de la TV junto al QR, sobre las
-  reacciones por temática de `ccc6c4f`; prueba de humo en producción correcta: bloque con 6 líneas, QR de 400 px y
-  jugadores visibles sin scroll en 1920x1080, desaparece al empezar una partida de una pregunta, sin errores de
-  JS). El repo del LXC solo va por detrás de
+  `feature/preguntas` @ `3f0722e` (2026-12-08: aviso «Sonido bloqueado» de la TV arriba a la derecha, sin tapar
+  el título del lobby ni las rondas, sobre «Cómo se juega» en el lobby de `6ac6fcc`; prueba de humo en producción
+  correcta: aviso sin tapar nada en el lobby y en una ronda de pregunta a 1366x768 y 1920x1080, desaparece tras un
+  clic, sin errores de JS). El repo del LXC solo va por detrás de
   `origin` en documentación.
 - **Ruta de red**: cliente → Caddy + CrowdSec (LXC 147, contenedores `argos-prod-caddy` y
   `argos-prod-crowdsec`, AppSec/WAF activo) → contenedor :3001. No hay Cloudflare ni Zoraxy (LXC 130, parado) en
