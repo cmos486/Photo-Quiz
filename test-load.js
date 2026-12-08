@@ -18,7 +18,20 @@
  *   En todos los modos guiados, al final comprueba la secuencia jugada (qué preguntas, cuántas, en qué
  *   orden y el patrón foto/pregunta).
  *
+ *   Puntuación (todos los modos guiados): cada jugador apunta lo que responde; tras revelar se comprueba
+ *   que el resultado de cada uno es el de la ronda (acierto = puntos de la ronda, fallo = 0) y al final
+ *   que su puntuación coincide con la suma. Con los valores por defecto todas las rondas valen 3.
+ *
+ *   Quinto argumento opcional (con mode y ADMIN_PASSWORD):
+ *   points       pone 1, 3, 5, 10, 1, 3… puntos a las fotos y preguntas de la partida, comprueba los 400 de
+ *                puntos / speedMode / speedWindow, que speedWindow sin speedMode se ignora y que cambiar los
+ *                puntos durante la partida no cambia la ronda en curso. Al final restaura los puntos.
+ *   speed[=N]    lo mismo con modo rápido (ventana N s, por defecto 6) y las respuestas repartidas en la
+ *                ventana: cada acierto vale entre base/2 y base, uno más tardío nunca vale más que uno
+ *                anterior de la misma ronda y los fallos dan 0.
+ *
  *   ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 20 mixed
+ *   ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 14 mixed speed=6
  */
 
 const { io } = require('socket.io-client');
@@ -28,6 +41,11 @@ const NUM_PLAYERS = parseInt(process.argv[3]) || 30;
 const MODE = process.argv[4] || null;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || null;
 const DRIVE = !!(MODE && ADMIN_PASSWORD);
+const EXTRA = process.argv[5] || '';
+const POINTS_TEST = DRIVE && /^(points|speed)/.test(EXTRA);
+const SPEED = DRIVE && EXTRA.startsWith('speed') ? (parseInt(EXTRA.split('=')[1], 10) || 6) : 0;
+const POINT_CYCLE = [1, 3, 5, 10];
+if (EXTRA && !POINTS_TEST) { console.error('quinto argumento: points | speed[=N] (requiere mode y ADMIN_PASSWORD)'); process.exit(1); }
 if (MODE && !['photos', 'mixed', 'questions', 'mixed-select'].includes(MODE)) { console.error('mode: photos | mixed | questions | mixed-select'); process.exit(1); }
 
 const stats = {
@@ -41,6 +59,8 @@ const stats = {
   roundsPlayed: 0,
   authorLeaks: [], // public /api/state exposing photo authors it shouldn't
   voteResultsReceived: 0,
+  pointErrors: [], // puntos concedidos / puntuación distintos de lo esperado
+  awarded: [],     // { key, base, pts, sentAt } de cada acierto (modo rápido)
   played: [],      // secuencia jugada: { type, questionId }
   seqErrors: [],   // diferencias con la secuencia esperada
   connectTimes: [],
@@ -52,6 +72,8 @@ let authors = [];
 let gameState = 'lobby';
 let currentPhotoId = null;
 let current = null; // último state_update: { state, itemType, question, currentPhotoId, itemIndex, totalItems }
+const roundInfo = {};  // key -> { base (puntos anunciados), answer (autor u opción correcta, al revelar) }
+const keyOf = (itemType, id) => (itemType === 'question' ? 'q' : 'p') + id;
 
 function randomName() {
   const names = ['Ana', 'Bob', 'Carlos', 'Diana', 'Eva', 'Felix', 'Greta', 'Hugo', 'Irene', 'Juan',
@@ -114,8 +136,15 @@ function connectPlayer(index) {
       if (Array.isArray(data.authors)) authors = data.authors;
     });
 
-    socket.on('vote_result', () => {
+    socket.answers = {}; // key -> { choice, sentAt }
+    socket.results = {}; // key -> { correct, points }
+    socket.on('vote_result', (data) => {
       stats.voteResultsReceived++;
+      socket.results[keyOf(data.itemType, data.itemType === 'question' ? data.questionId : data.photoId)] = { correct: data.correct, points: data.points };
+    });
+    if (index === 0) socket.on('revealed', (data) => {
+      const k = current && keyOf(current.itemType, current.itemType === 'question' ? current.question.id : current.currentPhotoId);
+      if (k && roundInfo[k]) roundInfo[k].answer = data.itemType === 'question' ? data.correctIndex : data.authorId;
     });
 
     socket.on('disconnect', () => {
@@ -134,12 +163,14 @@ function castVote(socket) {
   };
   if (current && current.itemType === 'question' && current.question) {
     const optionIndex = Math.floor(Math.random() * current.question.options.length);
+    socket.answers[keyOf('question', current.question.id)] = { choice: optionIndex, sentAt: Date.now() };
     socket.timeout(10000).emit('answer', { playerId: socket.playerId, optionIndex, questionId: current.question.id }, done);
     stats.answersSent++;
     return;
   }
   if (authors.length === 0 || !currentPhotoId) return;
   const randomAuthor = authors[Math.floor(Math.random() * authors.length)];
+  socket.answers[keyOf('photo', currentPhotoId)] = { choice: randomAuthor.id, sentAt: Date.now() };
   socket.timeout(10000).emit('vote', { playerId: socket.playerId, authorId: randomAuthor.id, photoId: currentPhotoId }, done);
   stats.votesSent++;
 }
@@ -205,9 +236,119 @@ async function startGame() {
       expected = { questionIds: withQ.flatMap(b => b.questions.map(q => q.id)) };
     }
   } else expected = { questionIds: [] };
+  if (POINTS_TEST) {
+    await setupPoints(expected.questionIds || expected.pool);
+    await checkPointRejections();
+    if (SPEED) { body.speedMode = true; body.speedWindow = SPEED; }
+    else body.speedWindow = 3; // sin speedMode se ignora (aunque no sea válida)
+  }
   const r = await admin('POST', '/api/game/start', body);
+  if (POINTS_TEST && r.speedMode !== !!SPEED) stats.pointErrors.push(`speedMode de la partida ${r.speedMode}, esperado ${!!SPEED}`);
   expected.photos = r.totalPhotos;
   console.log(`  Partida empezada en modo ${r.mode}: ${r.totalItems} rondas (${r.totalPhotos} fotos + ${r.totalQuestions} preguntas)`);
+}
+
+// --- Puntos por ronda ---
+const setPoints = {};      // key -> puntos puestos antes de empezar
+const restorePoints = [];  // [url, body] para dejar los puntos como estaban
+async function setupPoints(questionIds) {
+  const st = await admin('GET', '/api/state'); // con token: incluye los puntos de cada foto
+  let n = 0;
+  if (MODE !== 'questions') for (const p of st.photos) {
+    const pts = POINT_CYCLE[n++ % POINT_CYCLE.length];
+    restorePoints.push([`/api/photo/${p.id}`, { points: p.points }]);
+    await admin('PUT', `/api/photo/${p.id}`, { points: pts });
+    setPoints[keyOf('photo', p.id)] = pts;
+  }
+  const all = (await admin('GET', '/api/admin/batches')).batches.flatMap(b => b.questions);
+  for (const id of questionIds || []) {
+    const q = all.find(x => x.id === id);
+    const pts = POINT_CYCLE[n++ % POINT_CYCLE.length];
+    const base = { text: q.text, options: q.options, correctIndex: q.correctIndex };
+    restorePoints.push([`/api/admin/questions/${q.id}`, { ...base, points: q.points }]);
+    await admin('PUT', `/api/admin/questions/${q.id}`, { ...base, points: pts });
+    setPoints[keyOf('question', q.id)] = pts;
+  }
+  console.log(`  Puntos puestos en ${Object.keys(setPoints).length} rondas (${POINT_CYCLE.join(', ')}…)`);
+}
+async function expect400(name, method, url, body) {
+  const res = await fetch(SERVER_URL + url, { method, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': adminToken }, body: JSON.stringify(body) });
+  if (res.status !== 400) stats.pointErrors.push(`rechazo "${name}": HTTP ${res.status} en vez de 400`);
+}
+async function checkPointRejections() {
+  const st = await admin('GET', '/api/state');
+  const before = JSON.stringify(st.photos.map(p => p.points));
+  const bad = [0, 11, 2.5, '3', null, -1];
+  let n = 0;
+  if (st.photos[0]) for (const v of bad) { await expect400(`foto points ${JSON.stringify(v)}`, 'PUT', `/api/photo/${st.photos[0].id}`, { points: v }); n++; }
+  const { batches } = await admin('GET', '/api/admin/batches');
+  const q = batches.flatMap(b => b.questions)[0];
+  if (q) {
+    const base = { text: q.text, options: q.options, correctIndex: q.correctIndex };
+    for (const v of bad) { await expect400(`pregunta points ${JSON.stringify(v)}`, 'PUT', `/api/admin/questions/${q.id}`, { ...base, points: v }); n++; }
+    await expect400('pregunta nueva points 11', 'POST', `/api/admin/batches/${q.batch_id}/questions`, { ...base, points: 11 }); n++;
+    const after = (await admin('GET', '/api/admin/batches')).batches.flatMap(b => b.questions).find(x => x.id === q.id);
+    if (after.points !== q.points) stats.pointErrors.push('un PUT rechazado cambió los puntos de la pregunta');
+    if (after.points === undefined) stats.pointErrors.push('la pregunta no trae points');
+  }
+  const m = MODE === 'mixed-select' ? 'mixed' : MODE;
+  for (const [name, extra] of [['speedMode "si"', { speedMode: 'si' }], ['speedMode 1', { speedMode: 1 }],
+    ['speedWindow 4', { speedMode: true, speedWindow: 4 }], ['speedWindow 121', { speedMode: true, speedWindow: 121 }],
+    ['speedWindow 5.5', { speedMode: true, speedWindow: 5.5 }], ['speedWindow "20"', { speedMode: true, speedWindow: '20' }]]) {
+    await expect400(name, 'POST', '/api/game/start', { mode: m === 'photos' ? 'photos' : 'questions', batchIds: m === 'photos' ? undefined : batches.map(b => b.id), ...extra }); n++;
+  }
+  const st2 = await admin('GET', '/api/state');
+  if (JSON.stringify(st2.photos.map(p => p.points)) !== before) stats.pointErrors.push('un PUT rechazado cambió los puntos de una foto');
+  if (st2.session.state !== 'lobby') stats.pointErrors.push('una petición rechazada empezó la partida');
+  console.log(`  Rechazos 400 de puntos / modo rápido comprobados: ${n}`);
+}
+// Durante la primera ronda: cambiar sus puntos no cambia la ronda en curso
+async function editCurrentRoundPoints() {
+  const k = roundKey(), base = current.roundPoints, other = base === 10 ? 9 : 10;
+  if (current.itemType === 'question') {
+    const q = (await admin('GET', '/api/admin/batches')).batches.flatMap(b => b.questions).find(x => x.id === current.question.id);
+    await admin('PUT', `/api/admin/questions/${q.id}`, { text: q.text, options: q.options, correctIndex: q.correctIndex, points: other });
+  } else {
+    await admin('PUT', `/api/photo/${current.currentPhotoId}`, { points: other });
+  }
+  await new Promise(r => setTimeout(r, 300));
+  if (current.roundPoints !== base) stats.pointErrors.push(`editar puntos en partida cambió la ronda ${k}: ${base} -> ${current.roundPoints}`);
+  console.log(`  Ronda en curso: puntos editados a ${other} durante la partida; la ronda sigue valiendo ${current.roundPoints}`);
+}
+// Tras la partida: resultados de cada jugador y puntuación final
+async function checkScores(connectedSockets) {
+  const st = await (await fetch(`${SERVER_URL}/api/state`)).json();
+  const score = new Map(st.players.map(p => [p.id, p.score]));
+  const minSpeed = (b) => Math.max(1, Math.round(b / 2));
+  for (const s of connectedSockets) {
+    let sum = 0;
+    for (const [k, a] of Object.entries(s.answers)) {
+      const info = roundInfo[k], res = s.results[k];
+      if (!info || info.answer === undefined) continue; // ronda sin revelar (no debería pasar)
+      if (!res) { stats.pointErrors.push(`${s.playerName} ${k}: sin resultado`); continue; }
+      const correct = a.choice === info.answer;
+      if (res.correct !== correct) stats.pointErrors.push(`${s.playerName} ${k}: correct ${res.correct}, esperado ${correct}`);
+      if (!correct && res.points !== 0) stats.pointErrors.push(`${s.playerName} ${k}: fallo con ${res.points} puntos`);
+      if (correct && !SPEED && res.points !== info.base) stats.pointErrors.push(`${s.playerName} ${k}: ${res.points} puntos, esperado ${info.base}`);
+      if (correct && SPEED) {
+        if (res.points < minSpeed(info.base) || res.points > info.base) stats.pointErrors.push(`${s.playerName} ${k}: ${res.points} fuera de [${minSpeed(info.base)}, ${info.base}]`);
+        stats.awarded.push({ key: k, base: info.base, pts: res.points, sentAt: a.sentAt });
+      }
+      sum += res.points;
+    }
+    if (score.get(s.playerId) !== sum) stats.pointErrors.push(`${s.playerName}: puntuación ${score.get(s.playerId)}, esperada ${sum}`);
+  }
+  if (SPEED) { // en cada ronda, un acierto más tardío nunca vale más que uno anterior
+    const byRound = {};
+    for (const x of stats.awarded) (byRound[x.key] = byRound[x.key] || []).push(x);
+    for (const [k, xs] of Object.entries(byRound)) {
+      xs.sort((a, b) => a.sentAt - b.sentAt);
+      for (let i = 1; i < xs.length; i++) if (xs[i].pts > xs[i - 1].pts) stats.pointErrors.push(`ronda ${k}: acierto tardío ${xs[i].pts} > anterior ${xs[i - 1].pts}`);
+    }
+  }
+  if (POINTS_TEST) for (const [k, info] of Object.entries(roundInfo)) {
+    if (setPoints[k] !== undefined && info.base !== setPoints[k]) stats.pointErrors.push(`ronda ${k} anunciada con ${info.base}, puesta a ${setPoints[k]}`);
+  }
 }
 
 // El servidor debe rechazar con 400 las selecciones no válidas (sin empezar nada)
@@ -319,11 +460,15 @@ async function run() {
     idleSince = Date.now();
     stats.roundsPlayed++;
     stats.played.push({ type: current.itemType, questionId: current.question && current.question.id });
+    roundInfo[lastRound] = { base: current.roundPoints };
     const type = current.itemType === 'question' ? 'pregunta' : 'foto';
-    console.log(`  Ronda ${current.itemIndex + 1}/${current.totalItems} (${type}): respondiendo...`);
+    console.log(`  Ronda ${current.itemIndex + 1}/${current.totalItems} (${type}, ${current.speedMode ? 'hasta ' : ''}${current.roundPoints} pts): respondiendo...`);
+    if (POINTS_TEST && stats.roundsPlayed === 1) await editCurrentRoundPoints();
+    // Modo rápido: respuestas repartidas por toda la ventana (y algo después) para cubrir 100 % -> 50 %
+    const gap = SPEED ? Math.round(SPEED * 1100 / Math.max(1, connectedSockets.length)) : 20;
     for (const socket of connectedSockets) {
       castVote(socket);
-      await new Promise(r => setTimeout(r, 20)); // Small delay between votes
+      await new Promise(r => setTimeout(r, gap));
     }
     await new Promise(r => setTimeout(r, 1000)); // acks
     await checkPublicAuthors('jugando');
@@ -354,6 +499,11 @@ async function run() {
   console.log(`  Confirmadas / fallidas: ${stats.acksOk} / ${stats.acksFailed}`);
   console.log(`  Autores filtrados en /api/state: ${stats.authorLeaks.length ? stats.authorLeaks.join(' | ') : 'ninguno'}`);
   if (DRIVE) {
+    await checkScores(connectedSockets);
+    for (const [url, body] of restorePoints) await admin('PUT', url, body).catch(e => stats.pointErrors.push('restaurar: ' + e.message));
+    if (restorePoints.length) console.log(`  Puntos restaurados en ${restorePoints.length} fotos/preguntas`);
+    console.log(`  Puntos y puntuación:   ${stats.pointErrors.length ? 'ERRORES: ' + stats.pointErrors.join(' | ') : 'OK'}`);
+    if (SPEED) console.log(`  Aciertos en modo rápido: ${stats.awarded.length}, puntos ${[...new Set(stats.awarded.map(x => x.base + '->' + x.pts))].sort().join(' ')}`);
     checkSequence();
     console.log(`  Secuencia jugada:      ${stats.played.map(x => x.type === 'question' ? 'P' + x.questionId : 'F').join(' ')}`);
     console.log(`  Secuencia esperada:    ${stats.seqErrors.length ? 'ERRORES: ' + stats.seqErrors.join(' | ') : 'OK'}`);
@@ -368,7 +518,7 @@ async function run() {
   }
 
   console.log('Test completado.');
-  process.exit(0);
+  process.exit(DRIVE && (stats.pointErrors.length || stats.seqErrors.length || stats.authorLeaks.length || stats.acksFailed) ? 1 : 0);
 }
 
 run().catch((err) => {
