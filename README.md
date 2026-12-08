@@ -31,13 +31,25 @@ El admin elige el modo en *Juego → Control del Juego* antes de empezar:
 | 🔀 **Fotos + preguntas** (`mixed`) | Alterna foto, pregunta, foto, pregunta… empezando por foto. Lo que sobre (fotos o preguntas) va al final seguido. | Al menos una foto y un lote marcado con preguntas |
 | 🧠 **Solo preguntas** (`questions`) | Solo preguntas. No hacen falta autores ni fotos. | Un lote marcado con preguntas |
 
-- En los modos con preguntas se marcan los **lotes** a usar. Las preguntas van en el orden del lote y los
-  lotes en el orden en que se marcaron. Las fotos se barajan como siempre.
+- En los modos con preguntas se marcan los **lotes** a usar y, dentro de cada uno, las preguntas. Con *Orden
+  aleatorio* desactivado van en el orden del lote y los lotes en el orden en que se marcaron. Las fotos se
+  barajan como siempre.
 - Bajo el selector se ve el resumen: «N fotos», «N fotos + M preguntas» o «M preguntas».
 - La secuencia de rondas se guarda en la BD al empezar (`session.mode`, `session.item_sequence`, y
   `current_photo_index` pasa a ser el índice de la ronda): sobrevive a un reinicio del contenedor. Las preguntas
   se guardan como copia, así que editar o borrar un lote durante la partida no la afecta.
-- `POST /api/game/start` acepta `{ mode, batchIds }`. Sin `mode` = `photos`.
+- **Elegir preguntas y cuántas**: al marcar un lote se despliegan sus preguntas, todas marcadas, con
+  botones *Todas* / *Ninguna*. *Usar solo N preguntas* limita la cantidad (vacío = todas las marcadas) e
+  *Igualar a fotos* pone N = número de fotos (p. ej. 12 fotos → 12 preguntas, sin sobrantes en mixto).
+  *Orden aleatorio* (activado por defecto) baraja las marcadas antes de coger N; desactivado, respeta el orden
+  de los lotes y de las preguntas dentro de cada lote. El resumen muestra «N fotos + M preguntas» con
+  M = mín(N, marcadas) y avisa si en mixto sobran fotos o preguntas.
+- `POST /api/game/start` acepta `{ mode, batchIds, questionIds, questionCount, shuffleQuestions }`. Sin `mode` =
+  `photos`. `questionIds` (lista de ids, sin repetir) tiene prioridad sobre `batchIds`; se barajan si
+  `shuffleQuestions` (por defecto `true` con `questionIds`) y se recortan a `questionCount` (entero ≥ 1; si es
+  mayor que las elegidas se usan todas). Solo con `batchIds` funciona como antes: todas las preguntas de esos
+  lotes, en orden (salvo `shuffleQuestions: true`). Responde 400 a ids inexistentes o repetidos, `questionCount`
+  no entero o < 1, `shuffleQuestions` no booleano y `questionIds`/`questionCount` en modo `photos`.
 
 **Crear lotes** (*Admin → 🧠 Preguntas*): crea un lote con nombre y añade preguntas. Cada pregunta tiene un texto,
 entre 2 y 4 opciones y **una** correcta (el círculo junto a la opción). Se pueden renombrar y borrar lotes
@@ -340,5 +352,6 @@ y un modo, empieza y juega la partida entera él solo. Si no hay lotes, crea el 
 
 ```bash
 ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 photos     # o mixed / questions
+ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 30 mixed-select # preguntas sueltas + límite
 node test-load.js http://localhost:3001 30                               # espera a que el admin juegue
 ```

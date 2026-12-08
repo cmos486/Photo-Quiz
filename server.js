@@ -696,12 +696,35 @@ app.post('/api/game/start', requireAdmin, (req, res) => {
   const mode = body.mode === undefined ? 'photos' : body.mode;
   if (!GAME_MODES.includes(mode)) return res.status(400).json({ error: `Modo no válido (${GAME_MODES.join(', ')})` });
 
-  // Questions of the selected batches: batch order as selected, question order within the batch
+  // Questions: explicit questionIds (in the given order) win over batchIds (all questions of the
+  // batches, batch order as selected). Then optional shuffle and optional cut to questionCount.
+  const hasIds = body.questionIds !== undefined, hasCount = body.questionCount !== undefined && body.questionCount !== null;
+  if (mode === 'photos' && (hasIds || hasCount)) return res.status(400).json({ error: 'El modo solo fotos no usa preguntas' });
+  if (hasCount && (!Number.isInteger(body.questionCount) || body.questionCount < 1)) return res.status(400).json({ error: 'El número de preguntas debe ser un entero mayor que 0' });
+  if (body.shuffleQuestions !== undefined && typeof body.shuffleQuestions !== 'boolean') return res.status(400).json({ error: 'shuffleQuestions debe ser true o false' });
   let questions = [];
   if (mode !== 'photos') {
-    const batchIds = Array.isArray(body.batchIds) ? [...new Set(body.batchIds.map(Number).filter(Number.isInteger))] : [];
-    for (const id of batchIds) questions.push(...stmts.getQuestionsByBatch.all(id));
-    if (questions.length === 0) return res.status(400).json({ error: 'Selecciona al menos un lote con preguntas' });
+    if (hasIds) {
+      const ids = body.questionIds;
+      if (!Array.isArray(ids) || !ids.every(Number.isInteger) || new Set(ids).size !== ids.length) {
+        return res.status(400).json({ error: 'questionIds debe ser una lista de ids sin repetir' });
+      }
+      const missing = [];
+      for (const id of ids) { const q = stmts.getQuestion.get(id); if (q) questions.push(q); else missing.push(id); }
+      if (missing.length) return res.status(400).json({ error: `Preguntas inexistentes: ${missing.join(', ')}` });
+    } else {
+      const batchIds = Array.isArray(body.batchIds) ? [...new Set(body.batchIds.map(Number).filter(Number.isInteger))] : [];
+      for (const id of batchIds) questions.push(...stmts.getQuestionsByBatch.all(id));
+    }
+    if (questions.length === 0) return res.status(400).json({ error: 'Selecciona al menos una pregunta' });
+    // Default: shuffle when questions are picked one by one; the old batchIds-only call keeps its order
+    if (body.shuffleQuestions === undefined ? hasIds : body.shuffleQuestions) {
+      for (let i = questions.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [questions[i], questions[j]] = [questions[j], questions[i]];
+      }
+    }
+    if (hasCount) questions = questions.slice(0, body.questionCount); // larger than the selection: all
     questions = questions.map(q => ({ type: 'question', id: q.id, text: q.text, options: JSON.parse(q.options), correctIndex: q.correct_index }));
   }
 
@@ -743,7 +766,7 @@ app.post('/api/game/start', requireAdmin, (req, res) => {
   stmts.updateState.run('playing');
   autoTick();
   broadcastState();
-  res.json({ ok: true, mode, totalPhotos: shuffled.length, totalItems: getItems().length });
+  res.json({ ok: true, mode, totalPhotos: shuffled.length, totalQuestions: questions.length, totalItems: getItems().length });
 });
 
 // Reveal author

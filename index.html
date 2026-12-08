@@ -600,14 +600,38 @@
               <p class="text-gray-600 mb-1">Lotes de preguntas:</p>
               <div x-show="batches.length === 0" class="text-gray-400">No hay lotes. Créalos en la pestaña 🧠 Preguntas.</div>
               <template x-for="b in batches" :key="b.id">
-                <label class="flex items-center gap-2 py-0.5">
-                  <input type="checkbox" :checked="selectedBatchIds.includes(b.id)" @change="toggleBatch(b.id)">
-                  <span x-text="b.name"></span>
-                  <span class="text-gray-400" x-text="'(' + b.questionCount + ' preguntas)'"></span>
-                </label>
+                <div class="py-0.5" data-testid="start-batch">
+                  <label class="flex items-center gap-2">
+                    <input type="checkbox" :checked="selectedBatchIds.includes(b.id)" @change="toggleBatch(b.id)">
+                    <span x-text="b.name"></span>
+                    <span class="text-gray-400" x-text="'(' + batchCheckedCount(b) + '/' + b.questionCount + ' preguntas)'"></span>
+                  </label>
+                  <div x-show="selectedBatchIds.includes(b.id) && b.questionCount > 0" class="ml-6 mt-1 mb-2 border-l-2 border-gray-200 pl-3">
+                    <div class="flex gap-2 mb-1">
+                      <button type="button" @click="setBatchQuestions(b, true)" class="text-xs px-2 py-0.5 rounded bg-gray-200 hover:bg-gray-300">Todas</button>
+                      <button type="button" @click="setBatchQuestions(b, false)" class="text-xs px-2 py-0.5 rounded bg-gray-200 hover:bg-gray-300">Ninguna</button>
+                    </div>
+                    <template x-for="q in b.questions" :key="q.id">
+                      <label class="flex items-start gap-2 py-0.5 text-gray-700">
+                        <input type="checkbox" class="mt-1" :checked="!excludedQuestionIds.includes(q.id)" @change="toggleQuestion(q.id)" data-testid="start-question">
+                        <span x-text="q.text"></span>
+                      </label>
+                    </template>
+                  </div>
+                </div>
               </template>
+              <div class="flex flex-wrap items-center gap-3 mt-2">
+                <label class="flex items-center gap-2">Usar solo
+                  <input type="number" min="1" step="1" x-model="questionLimit" placeholder="todas" class="w-20 border rounded px-2 py-1" data-testid="question-limit">
+                  preguntas
+                </label>
+                <button type="button" x-show="startMode === 'mixed'" @click="questionLimit = String(photos.length)" class="text-xs px-2 py-1 rounded bg-gray-200 hover:bg-gray-300">Igualar a fotos</button>
+                <label class="flex items-center gap-1"><input type="checkbox" x-model="shuffleQuestions" data-testid="shuffle-questions"> Orden aleatorio</label>
+              </div>
+              <p x-show="questionLimitError" class="text-red-600 mt-1" x-text="questionLimitError"></p>
             </div>
-            <p class="mt-2 text-sm font-medium text-gray-700" x-text="startSummary"></p>
+            <p class="mt-2 text-sm font-medium text-gray-700" x-text="startSummary" data-testid="start-summary"></p>
+            <p x-show="startWarning" class="text-sm text-amber-700" x-text="startWarning" data-testid="start-warning"></p>
           </div>
           <p x-show="autoMode === 'auto' && autoPending" class="text-sm text-amber-700 mb-2"
              x-text="autoPending && autoPending.action === 'next'
@@ -808,6 +832,7 @@
         <div class="bg-white rounded-xl shadow p-4">
           <h2 class="font-bold text-gray-800 mb-2">🧠 Modos de juego</h2>
           <p>Antes de empezar, en <i>Juego</i> eliges el modo: <b>📷 Solo fotos</b> (lo de siempre), <b>🔀 Fotos + preguntas</b> (alterna foto y pregunta; lo que sobre va al final) o <b>🧠 Solo preguntas</b> (no hacen falta autores ni fotos). Las preguntas salen de los <b>lotes</b> que marques, que se preparan en la pestaña <i>🧠 Preguntas</i> y no se borran al resetear. Cada pregunta se juega igual que una foto: Revelar → Siguiente, +3 por acierto en el mismo ranking.</p>
+          <p class="mt-2"><b>Elegir qué preguntas y cuántas:</b> al marcar un lote se despliegan sus preguntas, todas marcadas; desmarca las que no quieras (o usa <i>Todas</i> / <i>Ninguna</i>). En <i>Usar solo N preguntas</i> limitas cuántas se juegan (vacío = todas las marcadas) y <i>Igualar a fotos</i> pone tantas como fotos, para que en el modo mixto no sobre nada. Con <i>Orden aleatorio</i> se barajan y se cogen N al azar; sin él se respeta el orden de los lotes y de sus preguntas. El resumen muestra cuántas rondas saldrán.</p>
         </div>
 
         <div class="bg-white rounded-xl shadow p-4">
@@ -1360,6 +1385,9 @@
         qFormError: '',
         startMode: 'photos',
         selectedBatchIds: [],
+        excludedQuestionIds: [], // preguntas desmarcadas al empezar (por defecto todas marcadas)
+        questionLimit: '',       // "Usar solo N preguntas" (vacío = todas las marcadas)
+        shuffleQuestions: true,
 
         // Admin
         adminTab: 'game',
@@ -1418,17 +1446,51 @@
           if (!this.question || !this.questionReveal) return '';
           return this.question.options[this.questionReveal.correctIndex] || '';
         },
+        // Marked questions of the selected batches: batch order as selected, question order within the batch
+        get chosenQuestionIds() {
+          return this.selectedBatchIds.map(id => this.batches.find(b => b.id === id)).filter(Boolean)
+            .flatMap(b => (b.questions || []).map(q => q.id)).filter(id => !this.excludedQuestionIds.includes(id));
+        },
+        get questionLimitError() {
+          const v = String(this.questionLimit ?? '').trim();
+          if (v === '') return '';
+          return /^\d+$/.test(v) && Number(v) >= 1 ? '' : 'El número de preguntas debe ser un entero mayor que 0';
+        },
+        // M = min(N, marcadas); sin N, todas las marcadas
         get selectedQuestionCount() {
-          return this.batches.filter(b => this.selectedBatchIds.includes(b.id)).reduce((n, b) => n + b.questionCount, 0);
+          const marked = this.chosenQuestionIds.length;
+          const v = String(this.questionLimit ?? '').trim();
+          return v === '' || this.questionLimitError ? marked : Math.min(Number(v), marked);
         },
         get startSummary() {
           const f = this.photos.length + ' fotos', q = this.selectedQuestionCount + ' preguntas';
           return this.startMode === 'photos' ? f : this.startMode === 'mixed' ? f + ' + ' + q : q;
         },
+        get startWarning() {
+          if (this.startMode !== 'mixed' || this.selectedQuestionCount === 0 || this.selectedQuestionCount === this.photos.length) return '';
+          const diff = Math.abs(this.photos.length - this.selectedQuestionCount);
+          return this.photos.length > this.selectedQuestionCount
+            ? `Sobran ${diff} fotos: se jugarán seguidas al final`
+            : `Sobran ${diff} preguntas: se jugarán seguidas al final`;
+        },
         get canStart() {
           if (this.startMode === 'photos') return this.photos.length > 0;
+          if (this.questionLimitError) return false;
           if (this.startMode === 'mixed') return this.photos.length > 0 && this.selectedQuestionCount > 0;
           return this.selectedQuestionCount > 0;
+        },
+        batchCheckedCount(b) {
+          return (b.questions || []).filter(q => !this.excludedQuestionIds.includes(q.id)).length;
+        },
+        setBatchQuestions(b, on) {
+          const ids = (b.questions || []).map(q => q.id);
+          this.excludedQuestionIds = on
+            ? this.excludedQuestionIds.filter(id => !ids.includes(id))
+            : [...new Set([...this.excludedQuestionIds, ...ids])];
+        },
+        toggleQuestion(id) {
+          const i = this.excludedQuestionIds.indexOf(id);
+          if (i >= 0) this.excludedQuestionIds.splice(i, 1); else this.excludedQuestionIds.push(id);
         },
         // Ronda actual a partir de state_update o /api/state
         applyItem(d) {
@@ -1823,7 +1885,14 @@
 
         async startGame() {
           const body = { mode: this.startMode };
-          if (this.startMode !== 'photos') body.batchIds = this.batches.filter(b => this.selectedBatchIds.includes(b.id)).map(b => b.id);
+          if (this.startMode !== 'photos') {
+            if (this.questionLimitError) { alert(this.questionLimitError); return; }
+            if (this.selectedQuestionCount === 0) { alert('Selecciona al menos una pregunta'); return; }
+            body.questionIds = this.chosenQuestionIds;
+            body.shuffleQuestions = !!this.shuffleQuestions;
+            const v = String(this.questionLimit ?? '').trim();
+            if (v !== '') body.questionCount = Number(v);
+          }
           const res = await this.adminFetch('/api/game/start', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
           });
@@ -1839,6 +1908,8 @@
           this.batches = (await res.json()).batches || [];
           // Selección en el orden en que se marcó; descarta lotes borrados
           this.selectedBatchIds = this.selectedBatchIds.filter(id => this.batches.some(b => b.id === id));
+          const allIds = this.batches.flatMap(b => (b.questions || []).map(q => q.id));
+          this.excludedQuestionIds = this.excludedQuestionIds.filter(id => allIds.includes(id)); // nuevas: marcadas
         },
         toggleBatch(id) {
           const i = this.selectedBatchIds.indexOf(id);

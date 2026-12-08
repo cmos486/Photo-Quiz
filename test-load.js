@@ -12,6 +12,12 @@
  *   Sin mode/ADMIN_PASSWORD: espera a que el admin empiece y responde a cada ronda (foto o
  *   pregunta) que se juegue hasta que termine la partida.
  *
+ *   mode mixed-select: partida mixta eligiendo preguntas sueltas de 2 lotes distintos (questionIds)
+ *         con questionCount menor que las elegidas; antes comprueba que el servidor rechaza con 400 las
+ *         selecciones no válidas. Si no hay 2 lotes con preguntas, crea "test-load" / "test-load-2".
+ *   En todos los modos guiados, al final comprueba la secuencia jugada (qué preguntas, cuántas, en qué
+ *   orden y el patrón foto/pregunta).
+ *
  *   ADMIN_PASSWORD=xxx node test-load.js http://localhost:3001 20 mixed
  */
 
@@ -22,7 +28,7 @@ const NUM_PLAYERS = parseInt(process.argv[3]) || 30;
 const MODE = process.argv[4] || null;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || null;
 const DRIVE = !!(MODE && ADMIN_PASSWORD);
-if (MODE && !['photos', 'mixed', 'questions'].includes(MODE)) { console.error('mode: photos | mixed | questions'); process.exit(1); }
+if (MODE && !['photos', 'mixed', 'questions', 'mixed-select'].includes(MODE)) { console.error('mode: photos | mixed | questions | mixed-select'); process.exit(1); }
 
 const stats = {
   connected: 0,
@@ -35,6 +41,8 @@ const stats = {
   roundsPlayed: 0,
   authorLeaks: [], // public /api/state exposing photo authors it shouldn't
   voteResultsReceived: 0,
+  played: [],      // secuencia jugada: { type, questionId }
+  seqErrors: [],   // diferencias con la secuencia esperada
   connectTimes: [],
   voteTimes: [],
 };
@@ -162,25 +170,91 @@ async function admin(method, url, body) {
   if (!res.ok) throw new Error(`${method} ${url}: ${data.error || res.status}`);
   return data;
 }
+// Lo que la partida debe jugar: { photos, questionIds (lista exacta en orden) | pool + count (cualquier orden) }
+let expected = null;
 async function startGame() {
   adminToken = (await admin('POST', '/api/admin/login', { password: ADMIN_PASSWORD })).token;
   const st = await admin('GET', '/api/state');
   if (st.session.state !== 'lobby') await admin('POST', '/api/game/reset');
-  let batchIds = [];
+  let body = { mode: MODE };
   if (MODE !== 'photos') {
+    const need = MODE === 'mixed-select' ? 2 : 1; // lotes con al menos 2 preguntas
     let { batches } = await admin('GET', '/api/admin/batches');
-    if (!batches.some(b => b.questionCount > 0)) {
-      const b = await admin('POST', '/api/admin/batches', { name: 'test-load' });
+    const usable = () => batches.filter(b => b.questionCount >= (MODE === 'mixed-select' ? 2 : 1));
+    for (let n = usable().length; n < need; n++) {
+      const name = n === 0 ? 'test-load' : 'test-load-' + (n + 1);
+      const b = await admin('POST', '/api/admin/batches', { name });
       for (let i = 1; i <= 3; i++) {
-        await admin('POST', `/api/admin/batches/${b.id}/questions`, { text: `Pregunta de prueba ${i}`, options: ['A', 'B', 'C', 'D'], correctIndex: i % 4 });
+        await admin('POST', `/api/admin/batches/${b.id}/questions`, { text: `Pregunta de prueba ${name} ${i}`, options: ['A', 'B', 'C', 'D'], correctIndex: i % 4 });
       }
-      console.log('  Creado lote "test-load" con 3 preguntas');
+      console.log(`  Creado lote "${name}" con 3 preguntas`);
       batches = (await admin('GET', '/api/admin/batches')).batches;
     }
-    batchIds = batches.filter(b => b.questionCount > 0).map(b => b.id);
+    if (MODE === 'mixed-select') {
+      // Preguntas sueltas de 2 lotes distintos (las de posición par de cada uno), y una menos de las elegidas
+      const [b1, b2] = usable();
+      const chosen = [b1, b2].flatMap(b => b.questions.filter((_, i) => i % 2 === 0).map(q => q.id));
+      await checkRejections(chosen[0]);
+      body = { mode: 'mixed', questionIds: chosen, questionCount: chosen.length - 1, shuffleQuestions: true };
+      expected = { pool: chosen, count: chosen.length - 1 };
+      console.log(`  Elegidas ${chosen.length} preguntas de los lotes "${b1.name}" y "${b2.name}", questionCount ${chosen.length - 1}`);
+    } else {
+      // Solo batchIds (como antes): todas las preguntas de esos lotes, en orden
+      const withQ = batches.filter(b => b.questionCount > 0);
+      body.batchIds = withQ.map(b => b.id);
+      expected = { questionIds: withQ.flatMap(b => b.questions.map(q => q.id)) };
+    }
+  } else expected = { questionIds: [] };
+  const r = await admin('POST', '/api/game/start', body);
+  expected.photos = r.totalPhotos;
+  console.log(`  Partida empezada en modo ${r.mode}: ${r.totalItems} rondas (${r.totalPhotos} fotos + ${r.totalQuestions} preguntas)`);
+}
+
+// El servidor debe rechazar con 400 las selecciones no válidas (sin empezar nada)
+async function checkRejections(validId) {
+  const cases = [
+    ['id inexistente', { mode: 'mixed', questionIds: [validId, 999999999] }],
+    ['ids repetidos', { mode: 'mixed', questionIds: [validId, validId] }],
+    ['questionIds no es lista', { mode: 'mixed', questionIds: String(validId) }],
+    ['questionIds vacía', { mode: 'questions', questionIds: [] }],
+    ['questionCount 0', { mode: 'mixed', questionIds: [validId], questionCount: 0 }],
+    ['questionCount 1.5', { mode: 'mixed', questionIds: [validId], questionCount: 1.5 }],
+    ['questionCount "2"', { mode: 'mixed', questionIds: [validId], questionCount: '2' }],
+    ['shuffleQuestions "si"', { mode: 'mixed', questionIds: [validId], shuffleQuestions: 'si' }],
+    ['questionIds en modo photos', { mode: 'photos', questionIds: [validId] }],
+  ];
+  for (const [name, body] of cases) {
+    const res = await fetch(SERVER_URL + '/api/game/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': adminToken }, body: JSON.stringify(body),
+    });
+    if (res.status !== 400) stats.seqErrors.push(`rechazo "${name}": HTTP ${res.status} en vez de 400`);
   }
-  const r = await admin('POST', '/api/game/start', { mode: MODE, batchIds });
-  console.log(`  Partida empezada en modo ${r.mode}: ${r.totalItems} rondas`);
+  const st = await admin('GET', '/api/state');
+  if (st.session.state !== 'lobby') stats.seqErrors.push('una petición rechazada empezó la partida');
+  console.log(`  Rechazos 400 comprobados: ${cases.length}`);
+}
+
+// Compara la secuencia jugada con la esperada
+function checkSequence() {
+  if (!expected) return;
+  const qs = stats.played.filter(x => x.type === 'question').map(x => x.questionId);
+  if (expected.questionIds) {
+    if (qs.join() !== expected.questionIds.join()) stats.seqErrors.push(`preguntas jugadas [${qs}] en vez de [${expected.questionIds}]`);
+  } else {
+    if (qs.length !== expected.count) stats.seqErrors.push(`${qs.length} preguntas jugadas en vez de ${expected.count}`);
+    if (new Set(qs).size !== qs.length) stats.seqErrors.push('pregunta repetida');
+    const extra = qs.filter(id => !expected.pool.includes(id));
+    if (extra.length) stats.seqErrors.push(`preguntas no elegidas: ${extra}`);
+  }
+  // Patrón: photos = solo fotos, questions = solo preguntas, mixed = F,P,F,P… y lo que sobre al final
+  const nQ = expected.questionIds ? expected.questionIds.length : expected.count;
+  const types = [];
+  for (let i = 0; i < Math.max(expected.photos, nQ); i++) {
+    if (i < expected.photos) types.push('F');
+    if (i < nQ) types.push('P');
+  }
+  const got = stats.played.map(x => x.type === 'question' ? 'P' : 'F').join('');
+  if (got !== types.join('')) stats.seqErrors.push(`patrón ${got} en vez de ${types.join('')}`);
 }
 
 function avg(arr) {
@@ -244,6 +318,7 @@ async function run() {
     lastRound = roundKey();
     idleSince = Date.now();
     stats.roundsPlayed++;
+    stats.played.push({ type: current.itemType, questionId: current.question && current.question.id });
     const type = current.itemType === 'question' ? 'pregunta' : 'foto';
     console.log(`  Ronda ${current.itemIndex + 1}/${current.totalItems} (${type}): respondiendo...`);
     for (const socket of connectedSockets) {
@@ -278,6 +353,11 @@ async function run() {
   console.log(`  Respuestas (pregunta): ${stats.answersSent}`);
   console.log(`  Confirmadas / fallidas: ${stats.acksOk} / ${stats.acksFailed}`);
   console.log(`  Autores filtrados en /api/state: ${stats.authorLeaks.length ? stats.authorLeaks.join(' | ') : 'ninguno'}`);
+  if (DRIVE) {
+    checkSequence();
+    console.log(`  Secuencia jugada:      ${stats.played.map(x => x.type === 'question' ? 'P' + x.questionId : 'F').join(' ')}`);
+    console.log(`  Secuencia esperada:    ${stats.seqErrors.length ? 'ERRORES: ' + stats.seqErrors.join(' | ') : 'OK'}`);
+  }
   console.log(`  Resultados recibidos:  ${stats.voteResultsReceived}`);
   console.log('');
 
