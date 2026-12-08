@@ -433,7 +433,8 @@ disparan alertas.
 ## Producción (photo-quiz.cmos486.es)
 
 - **Dónde**: LXC 139 del Proxmox (192.168.3.141), en `/root/photo-quiz`, Docker Compose. Desplegado
-  `feature/preguntas` @ `97822d5`. El repo del LXC solo va por detrás de `origin` en documentación.
+  `feature/preguntas` @ `8b2a000` (2026-12-08: puntos por ronda, modo rápido y correcciones D11/E1; prueba de humo
+  en producción correcta). El repo del LXC solo va por detrás de `origin` en documentación.
 - **Ruta de red**: cliente → Caddy + CrowdSec (LXC 147, contenedores `argos-prod-caddy` y
   `argos-prod-crowdsec`, AppSec/WAF activo) → contenedor :3001. No hay Cloudflare ni Zoraxy (LXC 130, parado) en
   el camino. Sin hairpin NAT: desde la LAN el dominio solo funciona porque el DNS local lo resuelve a la IP de
@@ -464,8 +465,8 @@ pico 12,4 %; RAM media 25 MiB, pico 49 MiB; hasta 57 conexiones TCP; subida de f
 
 | ID | Severidad | Hallazgo |
 |---|---|---|
-| D11 | media | Doble clic real en *Revelar* (120 ms) pulsa también *Siguiente*, que aparece en el mismo sitio: la ronda pasa a la siguiente sin mostrar la revelación. **Corregido en `2953796`** (botones bloqueados 800 ms; pendiente de desplegar). |
-| E1 | media | Una subida de 0 bytes acaba en 502 de Caddy tras 6 s (sin reinicio); **corregido en `ccebace`** (400 `EMPTY_FILE`, pendiente de desplegar). Un texto renombrado a `.jpg` se acepta (solo se mira la extensión). |
+| D11 | media | Doble clic real en *Revelar* (120 ms) pulsa también *Siguiente*, que aparece en el mismo sitio: la ronda pasa a la siguiente sin mostrar la revelación. **Corregido en `2953796`** (botones bloqueados 800 ms; desplegado en producción con `8b2a000`). |
+| E1 | media | Una subida de 0 bytes acaba en 502 de Caddy tras 6 s (sin reinicio); **corregido en `ccebace`** (400 `EMPTY_FILE`; desplegado en producción con `8b2a000`). Un texto renombrado a `.jpg` se acepta (solo se mira la extensión). |
 | A3 | menor | Recorte silencioso de texto y opciones; nombres de lote repetidos; HTML con `onerror` lo bloquea el WAF (403, el panel dice «Error al guardar»). |
 | E2 | menor | JSON malformado y cuerpos > 1 MB devuelven 500 (deberían ser 400/413); `/api/nope` sirve la SPA; `X-Powered-By: Express`, sin HSTS ni CSP. |
 | — | obs. | Un panel admin abierto antes de subir fotos muestra «0 fotos» hasta recargar. |
