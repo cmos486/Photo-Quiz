@@ -394,6 +394,13 @@ móvil; el móvil anima la llegada a 3. No da puntos.
 - La música de la temática baja de volumen mientras suena un efecto y luego vuelve.
 - Solo suenan en la TV; móviles y admin nunca crean audio. El clic del botón de música (o cualquier clic o
   tecla en la TV) desbloquea el audio; si el navegador lo bloquea, no suena y no falla nada.
+- Mientras el audio esté bloqueado (AudioContext suspendido o `play()` de la música rechazado), la TV muestra
+  arriba en el centro **🔇 Sonido bloqueado: haz clic en la pantalla**, que desaparece solo al desbloquearse.
+  No sale si los efectos están desactivados y no hay música, ni en móviles ni en admin.
+- **Reproducción automática sin clic** en el navegador de la TV:
+  - Firefox: candado de la barra de direcciones → *Permisos* → *Reproducción automática* → *Permitir audio y
+    vídeo* para el sitio (o `about:preferences#privacy` → *Reproducción automática* → excepciones).
+  - Chrome/Chromium: arrancarlo con `--autoplay-policy=no-user-gesture-required` (p. ej. en el kiosco).
 
 ### Ajustes de diversión
 
@@ -523,6 +530,7 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `test-points-defaults.js` | Puntos por defecto, «Aplicar a todas», 400/409 y que sobreviven a reset y Borrar datos (solo local) | `ADMIN_PASSWORD=xxx node test-points-defaults.js http://localhost:3001` |
 | `test-upload-limit.js` | Límite `MAX_UPLOAD_MB` y 413 (solo local) | `ADMIN_PASSWORD=xxx node test-upload-limit.js http://localhost:3001` |
 | `test-fun.js` | Podio sin fugas (empates, < 3 jugadores, reconexiones, doble clic), racha (con fusión), resumen, reacciones (fase, lista, límites) y galería (válida, revocada, caducada, inventada, sin fotos). Sockets/API, servidor vacío, BD aislada | `ADMIN_PASSWORD=xxx DB=./data/quiz.db node test-fun.js http://localhost:3001` |
+| `test-tv-audio-browser.js` | Chrome (Playwright): aviso «Sonido bloqueado» en la TV sin interacción (sin tapar foto ni pregunta), desaparece tras un clic, no sale con efectos desactivados y sin música ni con autoplay permitido; nunca en móvil/admin; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-audio-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-fun-browser.js` | Lo mismo en Chrome (Playwright) con capturas: podio en TV/admin/móvil, reacciones, racha, resumen, galería, interruptores en caliente y Web Audio; cero errores de JS | `ADMIN_PASSWORD=xxx node test-fun-browser.js http://localhost:3001 [--shots DIR]` |
 | `simulate.sh` + `sim-players.js` | 20 autores, 20 fotos, 20 jugadores, partida entera | `BASE=http://localhost:3001 ADMIN_PASSWORD=xxx ./simulate.sh` |
 

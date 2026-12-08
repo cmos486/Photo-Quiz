@@ -1,5 +1,15 @@
 # Changelog — rama review-evento
 
+## Aviso de sonido bloqueado en la TV
+
+- Si el navegador de la TV bloquea el audio (AudioContext suspendido o `play()` de la música rechazado), la TV
+  muestra arriba en el centro «🔇 Sonido bloqueado: haz clic en la pantalla», que desaparece solo al
+  desbloquearse. No sale con efectos desactivados y sin música, ni en móviles ni en admin. La TV intenta
+  arrancar el audio al cargar, así que con la reproducción automática permitida no hace falta ningún clic.
+- Ayuda y README: cómo permitir la reproducción automática (Firefox: permiso del sitio; Chrome:
+  `--autoplay-policy=no-user-gesture-required`).
+- Prueba: `test-tv-audio-browser.js`.
+
 ## Podio, sonido, reacciones, racha, resumen y galería
 
 - **Podio final paso a paso**: al terminar, la TV muestra un podio con «?»; el admin revela 3º, 2º y 1º
