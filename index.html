@@ -232,7 +232,7 @@
         <div x-show="theme !== 'none'" class="text-3xl tracking-widest mb-2 select-none" aria-hidden="true" x-text="themeEmojis.join(' ')"></div>
         <h1 class="text-5xl font-bold text-white mb-3">📷 Photo Quiz</h1>
         <p class="text-white text-xl font-medium">¡Bienvenido! 👋</p>
-        <p class="text-indigo-100 text-lg mb-8">Adivina quién hizo cada foto</p>
+        <p class="text-indigo-100 text-lg mb-8">Fotos y preguntas: acierta y suma puntos</p>
         <button @click="view = 'player'"
                 class="w-full bg-white text-indigo-700 font-extrabold py-6 rounded-2xl text-3xl shadow-2xl ring-4 ring-white/40 hover:bg-indigo-50 active:scale-95 transition">
           🎮 Jugar
@@ -1227,7 +1227,7 @@
                     'bg-amber-100 text-amber-700': gameState === 'revealed',
                     'bg-blue-100 text-blue-700': gameState === 'finished'
                   }"
-                  x-text="gameState === 'lobby' ? 'Esperando...' : gameState === 'playing' ? 'Votando' : gameState === 'revealed' ? 'Revelado' : 'Terminado'"></span>
+                  x-text="gameState === 'lobby' ? 'Esperando...' : gameState === 'playing' ? (itemType === 'question' ? 'Respondiendo' : 'Votando') : gameState === 'revealed' ? 'Revelado' : 'Terminado'"></span>
           </div>
 
           <!-- Reacciones: solo al revelar, en el ranking y en el podio (nunca mientras se vota) -->
@@ -1258,9 +1258,11 @@
             <div class="bg-white rounded-2xl shadow border border-gray-100 p-4 sm:p-5 text-left max-w-sm mx-auto pq-card">
               <p class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-3">Cómo se juega</p>
               <ul class="space-y-3 text-gray-800 text-lg leading-snug">
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">📺</span><span>Mira la <b x-text="mode === 'questions' ? 'pregunta' : 'foto'">foto</b> en la pantalla grande</span></li>
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">👆</span><span x-show="mode !== 'questions'">Aquí, toca <b>quién crees</b> que la hizo</span><span x-show="mode === 'questions'">Aquí, toca la <b>respuesta</b> correcta</span></li>
-                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🏆</span><span><b>Puntos</b> por acierto: los que diga cada ronda<span x-show="gameSpeedMode"> (cuanto antes, más)</span></span></li>
+                <!-- Generic: in the lobby the game mode is not decided yet -->
+                <li class="flex items-center gap-3" data-testid="lobby-help-round"><span class="text-3xl w-10 text-center">📺</span><span>En cada ronda verás en la pantalla grande una <b>foto</b> o una <b>pregunta</b></span></li>
+                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">📷</span><span>Si es una foto, toca aquí <b>quién crees</b> que la hizo</span></li>
+                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🧠</span><span>Si es una pregunta, toca la <b>respuesta</b> correcta</span></li>
+                <li class="flex items-center gap-3"><span class="text-3xl w-10 text-center">🏆</span><span>Los <b>puntos</b> de cada ronda salen en pantalla<span x-show="gameSpeedMode"> (cuanto antes, más)</span></span></li>
               </ul>
             </div>
           </div>

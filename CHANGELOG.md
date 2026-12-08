@@ -1,5 +1,13 @@
 # Changelog — rama review-evento
 
+## Textos del jugador para fotos y preguntas
+
+- Portada («Fotos y preguntas: acierta y suma puntos») y «Cómo se juega» del lobby genéricos: en cada ronda una
+  foto o una pregunta; si es foto, quién la hizo; si es pregunta, la respuesta correcta; los puntos salen en
+  pantalla. Antes solo hablaban de fotos (o dependían del modo de la partida anterior).
+- Estado del móvil durante la ronda: «Respondiendo» en las preguntas («Votando» en las fotos).
+- Prueba: `test-player-texts-browser.js`.
+
 ## Aviso de sonido bloqueado en la TV
 
 - Si el navegador de la TV bloquea el audio (AudioContext suspendido o `play()` de la música rechazado), la TV
