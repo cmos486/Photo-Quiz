@@ -170,6 +170,14 @@ addColumnIfMissing('session', 'speed_mode', 'INTEGER DEFAULT 0');
 addColumnIfMissing('session', 'speed_window', `INTEGER DEFAULT ${SPEED_WINDOW.DEFAULT}`);
 addColumnIfMissing('session', 'round_started_at', 'INTEGER DEFAULT 0'); // epoch ms
 addColumnIfMissing('session', 'photo_points', "TEXT DEFAULT ''");      // {photoId: points} frozen at start
+// Settings: default points for new photos / new questions (the 1-10 limits stay constant). Like the other
+// settings they live in the session row, which reset, purge and auto-purge update but never delete.
+addColumnIfMissing('session', 'default_photo_points', `INTEGER DEFAULT ${POINTS.DEFAULT}`);
+addColumnIfMissing('session', 'default_question_points', `INTEGER DEFAULT ${POINTS.DEFAULT}`);
+const pointsDefaults = (session = stmts.getSession.get()) => ({
+  photo: session.default_photo_points ?? POINTS.DEFAULT,
+  question: session.default_question_points ?? POINTS.DEFAULT,
+});
 
 const AUTO_DELAY_RANGE = [1, 10];     // seconds between reveal and next photo
 const AUTO_TIMEOUT_RANGE = [10, 600]; // safety net: max seconds per photo before forced reveal
@@ -318,7 +326,7 @@ const stmts = {
 
   getPhotos: db.prepare('SELECT * FROM photos ORDER BY display_order'),
   getPhotosByAuthor: db.prepare('SELECT * FROM photos WHERE author_id = ?'),
-  addPhoto: db.prepare('INSERT INTO photos (author_id, filename, display_order) VALUES (?, ?, ?)'),
+  addPhoto: db.prepare('INSERT INTO photos (author_id, filename, display_order, points) VALUES (?, ?, ?, ?)'),
   deletePhoto: db.prepare('DELETE FROM photos WHERE id = ?'),
   getPhotoById: db.prepare('SELECT * FROM photos WHERE id = ?'),
   randomizePhotos: db.prepare('UPDATE photos SET display_order = ? WHERE id = ?'),
@@ -594,6 +602,7 @@ function statePayload(state) {
     speedMode: state.speedMode,
     speedWindow: state.speedWindow,
     pointsLimits: POINTS,
+    pointsDefaults: pointsDefaults(state.session),
     theme: state.session.theme || 'none',
     musicUrl: musicUrl(state.session.theme || 'none'),
     ...autoInfo(state.session),
@@ -672,7 +681,7 @@ app.get('/api/state', (req, res) => {
       state.currentPhoto = p;
     }
   }
-  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), ...autoInfo(state.session) });
+  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), ...autoInfo(state.session) });
 });
 
 // ---- All routes below require admin auth ----
@@ -703,7 +712,7 @@ app.post('/api/upload', requireAdmin, uploadSingle, (req, res) => {
   }
   const maxOrder = db.prepare('SELECT MAX(display_order) as m FROM photos').get();
   const order = (maxOrder.m || 0) + 1;
-  const result = stmts.addPhoto.run(authorId, req.file.filename, order);
+  const result = stmts.addPhoto.run(authorId, req.file.filename, order, pointsDefaults().photo);
   freezePhotoPoints(result.lastInsertRowid); // added mid-game: its value is fixed from now on
   broadcastState();
   res.json({ id: result.lastInsertRowid, filename: req.file.filename, url: `/photos/${req.file.filename}` });
@@ -1054,6 +1063,34 @@ app.post('/api/admin/auto', requireAdmin, (req, res) => {
   res.json({ ok: true, ...autoInfo(stmts.getSession.get()) });
 });
 
+// --- Admin: default points for new photos / questions ({ photo?, question? }, integers within POINTS)
+app.post('/api/admin/points-defaults', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const cur = pointsDefaults();
+  for (const k of ['photo', 'question']) {
+    if (b[k] === undefined) continue;
+    if (!isValidPoints(b[k])) return res.status(400).json({ error: POINTS_ERROR });
+    cur[k] = b[k];
+  }
+  db.prepare('UPDATE session SET default_photo_points = ?, default_question_points = ? WHERE id = 1').run(cur.photo, cur.question);
+  broadcastState();
+  res.json({ ok: true, pointsDefaults: cur });
+});
+
+// "Aplicar a todas": set the default to every photo or every question. Lobby only (a game freezes its points
+// anyway, but this keeps it obvious). { target: 'photos' | 'questions' } -> { changed }
+app.post('/api/admin/points-apply', requireAdmin, (req, res) => {
+  const target = (req.body || {}).target;
+  if (target !== 'photos' && target !== 'questions') return res.status(400).json({ error: 'target debe ser photos o questions' });
+  if (stmts.getSession.get().state !== 'lobby') return res.status(409).json({ error: 'Solo se puede aplicar sin partida en curso. Resetea primero.' });
+  const d = pointsDefaults();
+  const r = target === 'photos'
+    ? db.prepare('UPDATE photos SET points = ? WHERE points IS NOT ?').run(d.photo, d.photo)
+    : db.prepare('UPDATE questions SET points = ? WHERE points IS NOT ?').run(d.question, d.question); // changed = rows that differed
+  broadcastState();
+  res.json({ ok: true, target, points: target === 'photos' ? d.photo : d.question, changed: r.changes });
+});
+
 // --- Admin: visual theme (cosmetic; broadcast so TV/players update without reloading)
 app.post('/api/admin/theme', requireAdmin, (req, res) => {
   const theme = req.body && req.body.theme;
@@ -1247,7 +1284,7 @@ app.post('/api/admin/batches/:id/questions', requireAdmin, (req, res) => {
   if (q.error) return res.status(400).json({ error: q.error });
   const max = db.prepare('SELECT MAX(display_order) as m FROM questions WHERE batch_id = ?').get(req.params.id).m;
   const r = db.prepare('INSERT INTO questions (batch_id, text, options, correct_index, display_order, points) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(req.params.id, q.text, JSON.stringify(q.options), q.correctIndex, (max || 0) + 1, q.points ?? POINTS.DEFAULT);
+    .run(req.params.id, q.text, JSON.stringify(q.options), q.correctIndex, (max || 0) + 1, q.points ?? pointsDefaults().question);
   res.json(questionOut(stmts.getQuestion.get(r.lastInsertRowid)));
 });
 
