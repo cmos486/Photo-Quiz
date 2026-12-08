@@ -439,9 +439,9 @@
           <div class="w-full max-w-lg space-y-4">
             <template x-for="(p, i) in ranking" :key="p.id">
               <div class="flex items-center gap-4 bg-gray-800 px-6 py-4 rounded-xl fade-in-up"
-                   :class="i === 0 ? 'ring-4 ring-amber-400 text-2xl' : i < 3 ? 'ring-2 ring-amber-600 text-xl' : 'text-lg'"
+                   :class="placeOf(p) === 1 ? 'ring-4 ring-amber-400 text-2xl' : placeOf(p) <= 3 ? 'ring-2 ring-amber-600 text-xl' : 'text-lg'"
                    :style="'animation-delay: ' + (i * 0.15) + 's'">
-                <span class="text-3xl w-12 text-center" x-text="i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1)"></span>
+                <span class="text-3xl w-12 text-center" x-text="placeLabel(p)"></span>
                 <span class="flex-1 font-bold" x-text="p.name"></span>
                 <span x-show="streaks[p.id]" class="pq-streak font-bold text-orange-400" x-text="'🔥 ' + streaks[p.id]"></span>
                 <span class="font-bold text-amber-400" x-text="p.score + ' pts'"></span>
@@ -1307,8 +1307,8 @@
             <div class="space-y-2 sm:space-y-3">
               <template x-for="(p, i) in ranking" :key="p.id">
                 <div class="flex items-center gap-3 bg-white px-4 sm:px-6 py-3 sm:py-4 rounded-xl pq-card"
-                     :class="{'ring-2 ring-amber-400': i < 3, 'font-bold bg-indigo-50': p.id === playerId}">
-                  <span class="text-xl sm:text-2xl w-8 sm:w-10 text-center" x-text="i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : (i+1)"></span>
+                     :class="{'ring-2 ring-amber-400': placeOf(p) <= 3, 'font-bold bg-indigo-50': p.id === playerId}">
+                  <span class="text-xl sm:text-2xl w-8 sm:w-10 text-center" x-text="placeLabel(p)"></span>
                   <span class="flex-1 sm:text-lg" x-text="p.name + (p.id === playerId ? ' (tú)' : '')"></span>
                   <span x-show="streaks[p.id]" class="pq-streak text-orange-500" x-text="'🔥 ' + streaks[p.id]"></span>
                   <span class="font-bold text-amber-600 sm:text-lg" x-text="p.score + ' pts'"></span>
@@ -1682,6 +1682,14 @@
             this._burstTimer = setTimeout(() => { this.streakBurst = false; }, 1700);
           }
           this._streakSeen = true;
+        },
+        // Puesto final como en el podio: los empatados comparten puesto (1º, 2º, 3º = las 3 puntuaciones más altas)
+        placeOf(p) {
+          return new Set(this.ranking.filter(o => o.score > p.score).map(o => o.score)).size + 1;
+        },
+        placeLabel(p) {
+          const n = this.placeOf(p);
+          return ['', '🥇', '🥈', '🥉'][n] || String(n);
         },
         sortRanking(list) {
           return this.scoresHidden ? [...list] : [...list].sort((a, b) => b.score - a.score);
