@@ -414,7 +414,8 @@ móvil; el móvil anima la llegada a 3. No da puntos.
 - Solo suenan en la TV; móviles y admin nunca crean audio. El clic del botón de música (o cualquier clic o
   tecla en la TV) desbloquea el audio; si el navegador lo bloquea, no suena y no falla nada.
 - Mientras el audio esté bloqueado (AudioContext suspendido o `play()` de la música rechazado), la TV muestra
-  arriba en el centro **🔇 Sonido bloqueado: haz clic en la pantalla**, que desaparece solo al desbloquearse.
+  arriba a la derecha **🔇 Sonido bloqueado: haz clic en la pantalla** (en las rondas, a la izquierda del contador
+  de ronda; nunca sobre el título del lobby, la foto ni la pregunta), que desaparece solo al desbloquearse.
   No sale si los efectos están desactivados y no hay música, ni en móviles ni en admin.
 - **Reproducción automática sin clic** en el navegador de la TV:
   - Firefox: candado de la barra de direcciones → *Permisos* → *Reproducción automática* → *Permitir audio y

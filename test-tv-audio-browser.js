@@ -5,7 +5,9 @@
  * Uso (SOLO local, servidor VACÍO; crea y BORRA datos: hace "Borrar datos" al final):
  *   ADMIN_PASSWORD=xxx node test-tv-audio-browser.js http://localhost:3001 [--shots DIR]
  *
- *  - TV sin interacción (política de autoplay por defecto de Chrome, forzada con --autoplay-policy=document-user-activation-required): aviso visible arriba, sin tapar la foto
+ *  - TV sin interacción (política de autoplay por defecto de Chrome, forzada con --autoplay-policy=document-user-activation-required): aviso visible
+ *    arriba a la derecha sin tapar nada (lobby con QR y jugadores, ronda de foto y de pregunta, votando y revelada)
+ *    a 1920x1080 y 1366x768
  *  - tras un clic: el aviso desaparece solo; sin errores de JS
  *  - con efectos desactivados y sin música: no hay aviso
  *  - con autoplay permitido (--autoplay-policy=no-user-gesture-required): no hay aviso sin clic
@@ -14,6 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 const { chromium, devices } = require('playwright');
+const { io } = require('socket.io-client');
 
 const args = process.argv.slice(2);
 const BASE = (args.find(a => /^https?:/.test(a)) || 'http://localhost:3001').replace(/\/$/, '');
@@ -79,8 +82,6 @@ const overlap = (a, b) => a && b && a.x < b.x + b.width && b.x < a.x + a.width &
   await sleep(800);
   check(await tv.isVisible(notice), 'sin interacción: aviso visible');
   check((await tv.textContent(notice)).includes('Sonido bloqueado: haz clic en la pantalla'), 'texto del aviso');
-  const box = await tv.locator(notice).boundingBox();
-  check(box && box.y + box.height < 80 && box.x > 1366 * 0.2 && box.x + box.width < 1366 * 0.8, 'aviso arriba, en la franja libre del centro', box);
   await shot(tv, '01-tv-sonido-bloqueado');
 
   const adm = await open(browser, 'admin', '/?view=admin', { viewport: { width: 1200, height: 900 } });
@@ -88,26 +89,76 @@ const overlap = (a, b) => a && b && a.x < b.x + b.width && b.x < a.x + a.width &
   await sleep(500);
   check((await adm.locator(notice).count()) === 0 && (await phone.locator(notice).count()) === 0, 'móvil y admin: el aviso no existe');
 
-  // During a photo round the notice must not cover the photo
-  await api('POST', '/api/game/start', { mode: 'photos' });
-  await tv.waitForFunction(() => document.body._x_dataStack[0].gameState === 'playing');
-  await sleep(500);
-  const img = await tv.locator('img[src*="/photos/"]').first().boundingBox();
-  const music = await tv.locator('button:has-text("música")').boundingBox();
-  check(img && !overlap(box, img) && !overlap(box, music) && await tv.isVisible(notice), 'jugando: el aviso no tapa la foto ni el botón de música', { box, img, music });
-  await shot(tv, '02-tv-foto-con-aviso');
-
-  // and during a question round it must not cover the question
-  await api('POST', '/api/game/reset');
+  // The notice must not cover anything: every visible content element of the TV (text, image, QR, button),
+  // in the lobby (with QR, Navidad and 20 players), a photo round and a question round (playing and revealed), at both sizes
+  const url0 = (await api('GET', '/api/state')).data.session.game_url;
+  await api('POST', '/api/game/url', { url: BASE });
+  const socks = [];
+  // Worst case: Navidad (widest title, lights on top) and an event-sized player list (the lobby fills the screen)
+  const theme0 = (await api('GET', '/api/state')).data.theme;
+  await api('POST', '/api/admin/theme', { theme: 'navidad' });
+  const NAMES = ['Lucía Fernández', 'Marco', 'Nora', 'Iván Rodríguez', 'Olga', 'Pau', 'María José', 'Alejandro', 'Carmen', 'Jordi',
+    'Beatriz Sánchez', 'Hugo', 'Elena', 'Francisco Javier', 'Irene', 'Raúl', 'Sofía', 'Daniel', 'Laura', 'Pedro'];
+  for (const n of NAMES) {
+    const s = io(BASE, { transports: ['websocket'], extraHeaders: { 'User-Agent': UA } });
+    await new Promise(r => s.on('connect', r));
+    s.emit('join', { playerId: 'audio-' + socks.length, name: n });
+    socks.push(s);
+  }
+  await tv.reload(); // the TV reads the game URL (QR) on load
+  await tv.waitForSelector('[data-testid=tv-howto]');
+  const covered = () => tv.evaluate((sel) => {
+    const n = document.querySelector(sel);
+    if (!n || !n.getClientRects().length) return { visible: false }; // fixed: offsetParent is always null
+    const b = n.getBoundingClientRect();
+    const hits = [];
+    for (const e of document.querySelectorAll('.pq-tv *')) {
+      if (n.contains(e) || e.closest('.pq-fx, .pq-reaction') || e === n) continue;
+      const cs = getComputedStyle(e);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || +cs.opacity === 0) continue;
+      const leaf = ['IMG', 'CANVAS', 'BUTTON', 'INPUT'].includes(e.tagName) || [...e.childNodes].some(c => c.nodeType === 3 && c.textContent.trim());
+      if (!leaf) continue;
+      const r = e.getBoundingClientRect();
+      if (!r.width || !r.height || r.width * r.height > innerWidth * innerHeight * 0.6) continue;
+      if (r.x < b.right && b.x < r.right && r.y < b.bottom && b.y < r.bottom) hits.push(`${e.tagName}:${(e.textContent || e.getAttribute('src') || e.id || '').trim().slice(0, 30)}`);
+    }
+    return { visible: true, box: { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height) }, inside: b.x >= 0 && b.right <= innerWidth && b.y >= 0, hits };
+  }, notice);
   const qb = (await api('POST', '/api/admin/batches', { name: 'TEST-AUDIO' })).data;
   const q = (await api('POST', `/api/admin/batches/${qb.id}/questions`, { text: '¿Pregunta de prueba con un texto bastante largo para ocupar la línea?', options: ['Uno', 'Dos', 'Tres', 'Cuatro'], correctIndex: 0 })).data;
-  await api('POST', '/api/game/start', { mode: 'questions', questionIds: [q.id] });
-  await tv.waitForSelector('[data-testid=tv-question]');
-  await sleep(500);
-  const qBoxes = [await tv.locator('[data-testid=tv-question] h2').boundingBox(), await tv.locator('[data-testid=tv-question] [data-testid=points-badge]').boundingBox()];
-  check(await tv.isVisible(notice) && qBoxes.every(b => b && !overlap(box, b)), 'pregunta: el aviso no tapa la pregunta ni sus puntos', { box, qBoxes });
-  await shot(tv, '02b-tv-pregunta-con-aviso');
+  const state = () => tv.evaluate(() => document.body._x_dataStack[0].gameState);
+  for (const [w, h] of [[1920, 1080], [1366, 768]]) {
+    await tv.setViewportSize({ width: w, height: h });
+    const at = async (tag) => {
+      await sleep(600);
+      const c = await covered();
+      check(c.visible && c.inside && c.hits.length === 0, `${w}x${h} ${tag}: aviso visible sin tapar nada`, c);
+      await shot(tv, `02-tv-aviso-${w}x${h}-${tag.replace(/[^a-z]+/gi, '-')}`);
+    };
+    await at('lobby');
+    await api('POST', '/api/game/start', { mode: 'photos' });
+    await tv.waitForFunction(() => document.body._x_dataStack[0].gameState === 'playing');
+    await at('foto votando');
+    await api('POST', '/api/game/reveal');
+    await tv.waitForFunction(() => document.body._x_dataStack[0].gameState !== 'playing');
+    await at(`foto revelada (${await state()})`);
+    await api('POST', '/api/game/reset');
+    await api('POST', '/api/game/start', { mode: 'questions', questionIds: [q.id] });
+    await tv.waitForSelector('[data-testid=tv-question]');
+    await at('pregunta respondiendo');
+    await api('POST', '/api/game/reveal');
+    await tv.waitForFunction(() => document.body._x_dataStack[0].gameState !== 'playing');
+    await at(`pregunta revelada (${await state()})`);
+    await api('POST', '/api/game/reset');
+    await tv.waitForFunction(() => document.body._x_dataStack[0].gameState === 'lobby');
+  }
   await api('DELETE', `/api/admin/batches/${qb.id}`);
+  socks.forEach(s => s.close());
+  await api('POST', '/api/game/url', { url: url0 || '' });
+  await api('POST', '/api/admin/theme', { theme: theme0 });
+  await tv.setViewportSize({ width: 1366, height: 768 });
+  await api('POST', '/api/game/start', { mode: 'photos' });
+  await tv.waitForFunction(() => document.body._x_dataStack[0].gameState === 'playing');
 
   await tv.mouse.click(683, 300);
   await tv.waitForFunction(() => PQSfx.ready(), null, { timeout: 4000 }).catch(() => {}); // resume() is async

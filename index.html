@@ -285,9 +285,10 @@
         <audio x-ref="music" loop preload="none" @error="musicPlaying = false" @pause="musicPlaying = false" @play="musicPlaying = true; musicBlocked = false"></audio>
       </div>
 
-      <!-- TV: aviso de sonido bloqueado por el navegador (arriba, en la franja libre entre la música y el contador de ronda; desaparece al desbloquear) -->
+      <!-- TV: aviso de sonido bloqueado (arriba a la derecha: en el lobby, en la esquina; en las rondas, a la izquierda del contador «Foto/Ronda N / M»; nunca sobre el título, la foto ni la pregunta; desaparece al desbloquear) -->
       <div x-show="audioBlocked" data-testid="tv-audio-blocked" role="status"
-           class="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-black/70 text-white text-base font-semibold px-4 py-2 rounded-full shadow-lg cursor-pointer whitespace-nowrap">
+           :class="gameState === 'lobby' ? 'right-4' : 'right-44'"
+           class="fixed top-4 z-50 bg-black/70 text-white text-sm font-semibold px-3 py-1.5 rounded-full shadow-lg cursor-pointer whitespace-nowrap">
         🔇 Sonido bloqueado: haz clic en la pantalla
       </div>
 
@@ -1024,7 +1025,7 @@
           <ul class="list-disc pl-5 space-y-1">
             <li>La temática (Ninguna, Halloween, Navidad) decora TV y móviles al instante; no cambia el juego.</li>
             <li>La música suena <b>solo en la TV</b>, nunca en los móviles. El navegador no deja reproducir audio sin un clic: pulsa el botón de música de la TV una vez al empezar (luego pausa y volumen ahí mismo).</li>
-            <li>Mientras el audio esté bloqueado, la TV muestra en una esquina <b>🔇 Sonido bloqueado: haz clic en la pantalla</b>; desaparece solo al desbloquearse (no sale si los efectos están desactivados y no hay música). Para no tener que hacer clic, permite la reproducción automática en el navegador de la TV: en <b>Firefox</b>, icono del candado → <i>Permisos</i> → <i>Reproducción automática</i> → <i>Permitir audio y vídeo</i> para el sitio; en <b>Chrome</b>, ábrelo con <code>--autoplay-policy=no-user-gesture-required</code>.</li>
+            <li>Mientras el audio esté bloqueado, la TV muestra arriba a la derecha <b>🔇 Sonido bloqueado: haz clic en la pantalla</b>; desaparece solo al desbloquearse (no sale si los efectos están desactivados y no hay música). Para no tener que hacer clic, permite la reproducción automática en el navegador de la TV: en <b>Firefox</b>, icono del candado → <i>Permisos</i> → <i>Reproducción automática</i> → <i>Permitir audio y vídeo</i> para el sitio; en <b>Chrome</b>, ábrelo con <code>--autoplay-policy=no-user-gesture-required</code>.</li>
             <li>Cada temática usa su pista; si falta, suena la ambiental. En <i>Ajustes</i> ves qué fichero se usará.</li>
           </ul>
         </div>

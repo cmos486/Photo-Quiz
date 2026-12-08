@@ -1,5 +1,12 @@
 # Changelog — rama review-evento
 
+## Aviso de sonido bloqueado: arriba a la derecha
+
+- El aviso «🔇 Sonido bloqueado» pasa del centro a la esquina superior derecha (en las rondas, a la izquierda del
+  contador de ronda): ya no tapa el título del lobby a 1366x768 ni nada de las rondas.
+- `test-tv-audio-browser.js` comprueba que no se solapa con ningún elemento visible de la TV en el lobby (Navidad,
+  20 jugadores), la ronda de foto y la de pregunta (votando y reveladas), a 1920x1080 y 1366x768.
+
 ## Instrucciones en el lobby de la TV
 
 - La TV, en el lobby, muestra «Cómo se juega» junto al QR: las 4 líneas del móvil (misma fuente, `howToPlay()`),
