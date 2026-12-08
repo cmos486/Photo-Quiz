@@ -270,6 +270,14 @@ async function main() {
   console.log('\n[5] Final');
   const fin = await api('POST', '/api/game/finish');
   check(fin.status === 200, 'finish OK');
+  // The game is archived when the podium reveals the 1st place (one step per call, 1.5 s drumroll each)
+  for (let i = 0; i < 3; i++) {
+    const st = (await api('GET', '/api/state')).json;
+    if (!st.podium || st.podium.done) break;
+    await api('POST', '/api/game/podium');
+    await sleep(1800);
+  }
+  check((await api('GET', '/api/state')).json.podium.done, 'podio revelado hasta el 1º');
   const h1 = (await api('GET', '/api/admin/history')).json.games;
   const archivedVotes = h1[0].players.reduce((n, p) => n + p.total_votes, 0);
   check(h1.length === histBefore + 1, `finish archiva exactamente 1 partida (${histBefore} -> ${h1.length})`);
