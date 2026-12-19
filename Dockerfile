@@ -4,6 +4,8 @@ WORKDIR /app
 
 COPY package*.json ./
 RUN npm ci --omit=dev
+# ffmpeg: finds the silent stretches of the TV music so they are skipped
+RUN apk add --no-cache ffmpeg
 
 COPY server.js ./
 COPY index.html ./public/index.html

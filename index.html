@@ -282,7 +282,7 @@
                 x-text="!musicUrl ? '🎵 Sin música' : (musicMuted ? '🔇 Activar música' : '🔊 Silenciar música')"></button>
         <input type="range" min="0" max="1" step="0.05" x-model.number="musicVolume" @input="setMusicVolume()"
                x-show="musicUrl" class="w-28 accent-amber-500" aria-label="Volumen">
-        <audio x-ref="music" loop preload="none" @error="musicPlaying = false; musicError = true" @pause="musicPlaying = false" @playing="musicPlaying = true; musicBlocked = false"></audio>
+        <audio x-ref="music" loop preload="none" @error="musicPlaying = false; musicError = true" @pause="musicPlaying = false" @playing="musicPlaying = true; musicBlocked = false; _musicStarted = true" @timeupdate="skipMusicGap()" @ended="restartMusic()"></audio>
       </div>
 
       <!-- TV: aviso de sonido bloqueado (arriba a la derecha: en el lobby, en la esquina; en las rondas, a la izquierda del contador «Foto/Ronda N / M»; nunca sobre el título, la foto ni la pregunta; desaparece al desbloquear) -->
@@ -1684,6 +1684,9 @@
     })(window);
   </script>
   <script>
+    // TV music: volume factor while an effect sounds; silent stretches are skipped MUSIC_GAP_LEAD s after they start,
+    // landing MUSIC_GAP_TAIL s before the next sound (a short breath between songs, never more than ~1 s of silence)
+    const MUSIC_DUCK = 0.3, MUSIC_GAP_LEAD = 0.15, MUSIC_GAP_TAIL = 0.25;
     function app() {
       // Storage can throw (private mode, blocked site data): never let that break the game.
       // If it fails, the player simply isn't remembered after a reload (a new player, as before).
@@ -1747,13 +1750,18 @@
           if (this.view !== 'tv' || !this.sfx.enabled || !window.PQSfx) return;
           PQSfx.play(name, { xmas: this.theme === 'navidad' });
         },
-        // Mientras suena un efecto, la música baja y luego vuelve
+        // While an effect sounds the music drops to MUSIC_DUCK of its volume. Overlapping effects extend the duck to
+        // the end of the longest one; the volume is always derived from musicVolume, never saved and restored.
         duckMusic(seconds) {
           const a = this.musicEl();
           if (!a) return;
-          a.volume = this.musicVolume * 0.3;
+          this._duckUntil = Math.max(this._duckUntil, Date.now() + seconds * 1000 + 250);
+          a.volume = this.musicTargetVolume();
           clearTimeout(this._duckTimer);
-          this._duckTimer = setTimeout(() => { a.volume = this.musicVolume; }, seconds * 1000 + 250);
+          this._duckTimer = setTimeout(() => this.setMusicVolume(), this._duckUntil - Date.now() + 20);
+        },
+        musicTargetVolume() {
+          return Date.now() < this._duckUntil ? this.musicVolume * MUSIC_DUCK : this.musicVolume;
         },
         // Sonidos de inicio de ronda y revelación, solo en transiciones (no al cargar la página)
         sfxOnState(data) {
@@ -1867,6 +1875,9 @@
         musicError: false,     // TV: the track failed to load (then it does not count as "should sound")
         audioBlocked: false,   // TV: show the "sound blocked" notice
         musicVolume: 0.3,
+        musicGaps: [],
+        _musicStarted: false,
+        _duckUntil: 0,
         // Avance automático (lo decide el servidor; el cliente solo lo muestra)
         autoMode: 'manual',
         autoDelay: 3,
@@ -2134,7 +2145,7 @@
             this.playerJoined = true;
           }
 
-          setInterval(() => { if (this.autoPending) this.nowTick = Date.now(); this.sfxTick(); this.checkAudioBlocked(); }, 250);
+          setInterval(() => { if (this.autoPending) this.nowTick = Date.now(); this.sfxTick(); this.checkAudioBlocked(); this.musicWatchdog(); }, 250);
 
           // TV: one click/key anywhere unlocks the effects and starts the music (the music button only mutes/unmutes)
           if (this.view === 'tv' && window.PQSfx) {
@@ -2808,6 +2819,7 @@
           if (!a) return;
           a.pause();
           this.musicError = false;
+          this.loadMusicGaps(this.musicUrl);
           if (this.musicUrl) {
             a.src = this.musicUrl;
             this.startMusic(); // on by default: plays now if autoplay is allowed, otherwise on the first gesture
@@ -2829,7 +2841,7 @@
           const a = this.musicEl();
           if (!a || !this.musicWanted || !a.paused) return;
           if (a.getAttribute('src') !== this.musicUrl) a.src = this.musicUrl;
-          a.volume = this.musicVolume;
+          a.volume = this.musicTargetVolume();
           const p = a.play();
           if (p && p.catch) p.catch(e => this.musicPlayFailed(e));
         },
@@ -2857,7 +2869,54 @@
 
         setMusicVolume() {
           const a = this.musicEl();
-          if (a) a.volume = this.musicVolume;
+          if (a) a.volume = this.musicTargetVolume();
+        },
+
+        // Silent stretches of the track (from the server's scan): skipped so the music never goes quiet for more
+        // than ~1 s. Asked again while the server is still scanning.
+        async loadMusicGaps(url) {
+          this.musicGaps = [];
+          if (!url) return;
+          const file = url.split('/').pop();
+          for (let i = 0; i < 60 && this.musicUrl === url; i++) {
+            try {
+              const r = await fetch('/api/music-gaps/' + encodeURIComponent(file));
+              if (!r.ok) return;
+              const d = await r.json();
+              if (this.musicUrl !== url) return;
+              this.musicGaps = Array.isArray(d.gaps) ? d.gaps : [];
+              if (d.ready) return;
+            } catch {}
+            await new Promise(r => setTimeout(r, 1000));
+          }
+        },
+        // Called on timeupdate and every 250 ms. A silence that runs to the end of the track jumps to the start
+        // (past a silent intro, if any); any other one jumps to just before the next sound.
+        skipMusicGap() {
+          const a = this.musicEl();
+          if (!a || a.paused || a.seeking || !this.musicGaps.length) return;
+          const t = a.currentTime, dur = a.duration;
+          const gap = this.musicGaps.find(([s, e]) => t >= s + MUSIC_GAP_LEAD && (e === null || t < e - MUSIC_GAP_TAIL - 0.05));
+          if (!gap) return;
+          const toEnd = gap[1] === null || (isFinite(dur) && gap[1] >= dur - 0.5);
+          if (!toEnd) { a.currentTime = gap[1] - MUSIC_GAP_TAIL; return; }
+          const intro = this.musicGaps[0][0] < 0.05 && this.musicGaps[0] !== gap ? this.musicGaps[0][1] - MUSIC_GAP_TAIL : 0;
+          a.currentTime = Math.max(0, intro);
+        },
+        // Safety net for the loop: if the track ever ends, start it again at once
+        restartMusic() {
+          const a = this.musicEl();
+          if (!a || !this.musicWanted) return;
+          a.currentTime = 0;
+          const p = a.play();
+          if (p && p.catch) p.catch(e => this.musicPlayFailed(e));
+        },
+        // Music that was playing and stopped by itself (not muted, not blocked, no error): start it again
+        musicWatchdog() {
+          const a = this.musicEl();
+          if (!a) return;
+          this.skipMusicGap();
+          if (this._musicStarted && this.musicWanted && !this.musicBlocked && a.paused && !a.seeking) this.startMusic();
         },
 
         async saveAutoPurge(days) {

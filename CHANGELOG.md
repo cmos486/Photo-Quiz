@@ -1,5 +1,18 @@
 # Changelog — rama review-evento
 
+## Música de la TV sin silencios
+
+- Corrección (evento real): la música de la TV se quedaba muda 1-2 min y luego volvía. Causa: `navidad.mp3`
+  tiene un tramo de 126 s de silencio dentro del fichero (16:47–18:54), más huecos de 2–6 s entre canciones y
+  3,9 s de silencio al final (hueco en cada vuelta del bucle); `ambient.mp3`, huecos de 5 s. No era el código del
+  duck ni ningún cambio de estado (ninguno pausa ni cambia la pista si la URL no cambia).
+- El servidor detecta los silencios de cada pista con ffmpeg (añadido a la imagen Docker) y la TV los salta
+  (`GET /api/music-gaps/:file`); un silencio final vuelve al principio. Nunca más de ~0,5 s de silencio.
+- Duck: con efectos solapados dura hasta el final del más largo y el volumen se calcula siempre a partir del
+  configurado (cambiarlo durante un efecto ya no lo deja sin duck). Red de seguridad: si la pista acaba o se para
+  sola sin silenciarla, vuelve a arrancar.
+- Prueba: `test-tv-music-gaps-browser.js`.
+
 ## Música y efectos con un solo clic en la TV
 
 - Corrección: un clic en la TV desbloqueaba los efectos y quitaba el aviso, pero la música no arrancaba hasta

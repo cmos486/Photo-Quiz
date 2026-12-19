@@ -233,6 +233,43 @@ function musicUrl(theme) {
   return file ? `/audio/${file}` : null;
 }
 
+// Silent stretches inside a track (long gaps between songs, silent tails): the TV skips them so the music never
+// goes quiet for more than ~1 s (navidad.mp3 had a 2-minute silent gap). Found with ffmpeg's silencedetect in the
+// background, once per file version (name + size + mtime), kept in memory. No ffmpeg or a failed scan: no skips.
+const MUSIC_SILENCE = { noiseDb: -40, minSeconds: 1 };
+const musicGapCache = new Map(); // file -> { key, gaps: [[start, end], ...] | null (scanning) }
+function musicGaps(file) {
+  let st;
+  try { st = fs.statSync(path.join(AUDIO_DIR, file)); } catch { return []; }
+  const key = `${st.size}:${st.mtimeMs}`;
+  const hit = musicGapCache.get(file);
+  if (hit && hit.key === key) return hit.gaps || [];
+  musicGapCache.set(file, { key, gaps: null });
+  const { execFile } = require('child_process');
+  execFile('ffmpeg', ['-hide_banner', '-nostats', '-i', path.join(AUDIO_DIR, file), '-vn',
+    '-af', `silencedetect=n=${MUSIC_SILENCE.noiseDb}dB:d=${MUSIC_SILENCE.minSeconds}`, '-f', 'null', '-'],
+  { maxBuffer: 16 * 1024 * 1024, timeout: 120000 }, (err, _out, stderr) => {
+    const cur = musicGapCache.get(file);
+    if (!cur || cur.key !== key) return;
+    if (err && !stderr) {
+      cur.gaps = [];
+      console.log(`Música: no se pudo analizar ${file} (${err.code === 'ENOENT' ? 'ffmpeg no instalado' : err.message}); sin saltos de silencio`);
+      return;
+    }
+    const gaps = [];
+    let start = null;
+    for (const m of String(stderr).matchAll(/silence_(start|end): (-?[\d.]+)/g)) {
+      const t = Math.max(0, parseFloat(m[2]));
+      if (m[1] === 'start') start = t;
+      else if (start !== null) { gaps.push([+start.toFixed(2), +t.toFixed(2)]); start = null; }
+    }
+    if (start !== null) gaps.push([+start.toFixed(2), null]); // silent until the end of the track
+    cur.gaps = gaps;
+    console.log(`Música: ${file} analizada, ${gaps.length} tramo(s) de silencio que la TV salta`);
+  });
+  return [];
+}
+
 // --- Helper: archive current game to history ---
 function archiveGame() {
   const flag = db.prepare('SELECT archived FROM session WHERE id = 1').get();
@@ -583,6 +620,16 @@ app.use('/photos', express.static(path.join(__dirname, 'photos')));
 // Background music (TV). Missing files get a plain 404, never the SPA index.html.
 app.use('/audio', express.static(AUDIO_DIR));
 app.use('/audio', (req, res) => res.status(404).end());
+// Silent stretches of a track, for the TV to skip. ready: false while the scan runs (the TV asks again).
+app.get('/api/music-gaps/:file', (req, res) => {
+  const file = req.params.file;
+  if (!Object.values(THEME_TRACK).includes(file) || !trackExists(file)) return res.status(404).json({ error: 'Pista no encontrada' });
+  const gaps = musicGaps(file);
+  const hit = musicGapCache.get(file);
+  res.json({ ready: !!(hit && hit.gaps), gaps });
+});
+// Warm the scan so the first TV already gets the gaps
+for (const f of new Set(Object.values(THEME_TRACK))) if (trackExists(f)) musicGaps(f);
 
 // --- Multer for photo uploads ---
 const storage = multer.diskStorage({

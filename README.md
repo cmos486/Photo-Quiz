@@ -410,7 +410,8 @@ móvil; el móvil anima la llegada a 3. No da puntos.
   reordenación del ranking, redoble antes de cada paso del podio y fanfarria en el 1º. Tic-tac en los últimos
   5 s **solo en automático** (el único modo con límite de tiempo real). Con Navidad, cascabeles en la
   revelación y la fanfarria.
-- La música de la temática baja de volumen mientras suena un efecto y luego vuelve.
+- La música de la temática baja al 30 % de su volumen mientras suena un efecto y vuelve exactamente al volumen
+  configurado al acabar el último (con efectos solapados, el duck dura hasta el final del más largo).
 - Solo suenan en la TV; móviles y admin nunca crean audio. Un clic o tecla en cualquier parte de la TV
   desbloquea a la vez los efectos y la música (sin pulsar el botón de música); si el navegador lo bloquea, no
   suena y no falla nada. Con la reproducción automática permitida, suenan al cargar sin ningún clic.
@@ -477,6 +478,12 @@ aplican en caliente: el estado lleva `reactions { enabled, open, emojis }` y `sf
   en ese navegador (`localStorage`, `pq_musicMuted`). Control de volumen al lado (empieza al 30 %). La pista suena en bucle y cambia sola al cambiar de temática. Si no hay ningún
   fichero aplicable, la TV muestra *🎵 Sin música* y no hace ninguna petición. Los MP3 se sirven por
   rangos (la TV no descarga el fichero entero antes de sonar).
+- **Sin huecos de silencio**: el servidor analiza cada pista con `ffmpeg` (`silencedetect`, -40 dB, ≥ 1 s; en
+  segundo plano al arrancar o al cambiar el fichero, ~2 s por hora de audio, en memoria) y la TV salta esos tramos
+  (`GET /api/music-gaps/:file`): nunca hay más de ~0,5 s de silencio. Un silencio que llega al final de la pista
+  vuelve al principio sin hueco. Si la música se para sola (sin silenciarla), se vuelve a arrancar. Sin `ffmpeg`
+  (fuera de Docker) la música suena igual, solo sin saltos. Motivo: `navidad.mp3` tiene un tramo de 2 min 6 s de
+  silencio (16:47–18:54) y huecos de 2–6 s entre canciones; `ambient.mp3`, de 5 s.
 
 ## Estilos (Tailwind precompilado)
 
@@ -555,6 +562,7 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `test-player-texts-browser.js` | Chrome (Playwright): textos del móvil en portada y lobby (genéricos) y en partida de fotos, preguntas y mixta (texto y estado de cada ronda); cero errores de JS | `ADMIN_PASSWORD=xxx node test-player-texts-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-tv-music-browser.js` | Chrome (Playwright) con autoplay bloqueado y permitido (y Firefox si está instalado en Playwright): un clic en la pantalla arranca música y efectos y quita el aviso; silencio recordado tras recargar; con autoplay, suena sin clic; cero errores de JS. Necesita una pista en `audio/` del servidor | `ADMIN_PASSWORD=xxx node test-tv-music-browser.js http://localhost:3001 [--shots DIR] [--no-firefox]` |
 | `test-tv-lobby-browser.js` | Chrome (Playwright): «Cómo se juega» en el lobby de la TV con las 3 temáticas a 1920x1080 y 1366x768 y 21 jugadores (bloque, QR de tamaño suficiente, lista visible, sin scroll, contraste), misma fuente que el móvil, línea de reacciones según Ajustes, desaparece al empezar; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-lobby-browser.js http://localhost:3001 [--shots DIR]` |
+| `test-tv-music-gaps-browser.js` | Chrome (Playwright), pista sintética generada con ffmpeg (tono, 6 s de silencio, tono, 3 s de silencio final): nunca más de 1 s de silencio, el bucle vuelve a empezar, tras efectos solapados el volumen vuelve exactamente al configurado; cero errores de JS. Temática «ninguna» y sin `audio/ambient.mp3` propio (solo local) | `ADMIN_PASSWORD=xxx node test-tv-music-gaps-browser.js http://localhost:3001` |
 | `test-tv-audio-browser.js` | Chrome (Playwright): aviso «Sonido bloqueado» en la TV sin interacción (sin tapar foto ni pregunta), desaparece tras un clic, no sale con efectos desactivados y sin música ni con autoplay permitido; nunca en móvil/admin; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-audio-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-fun-browser.js` | Lo mismo en Chrome (Playwright) con capturas: podio en TV/admin/móvil, reacciones, racha, resumen, galería, interruptores en caliente y Web Audio; cero errores de JS | `ADMIN_PASSWORD=xxx node test-fun-browser.js http://localhost:3001 [--shots DIR]` |
 | `simulate.sh` + `sim-players.js` | 20 autores, 20 fotos, 20 jugadores, partida entera | `BASE=http://localhost:3001 ADMIN_PASSWORD=xxx ./simulate.sh` |
