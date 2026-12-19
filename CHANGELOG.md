@@ -1,5 +1,11 @@
 # Changelog — rama review-evento
 
+## Reacciones tristes
+
+- 😭 y 🤦 se añaden al juego fijo de reacciones: 8 fijos (😂 😮 😍 👏 🙈 📸 😭 🤦) más los 4 de la temática.
+  Móvil: seis por fila, dos filas, sin scroll horizontal en iPhone 13 ni Pixel 7. Ayuda, README y tests
+  (`test-fun.js`, `test-fun-browser.js`) actualizados.
+
 ## Música de la TV sin silencios
 
 - Corrección (evento real): la música de la TV se quedaba muda 1-2 min y luego volvía. Causa: `navidad.mp3`

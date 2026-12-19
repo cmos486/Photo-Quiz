@@ -391,12 +391,13 @@ móvil; el móvil anima la llegada a 3. No da puntos.
 
   | Temática  | Emojis                                  |
   |-----------|-----------------------------------------|
-  | Siempre   | 😂 😮 😍 👏 🙈 📸                         |
+  | Siempre   | 😂 😮 😍 👏 🙈 📸 😭 🤦                   |
   | Navidad   | los fijos + 🎄 🎅 🎁 ⛄                   |
   | Halloween | los fijos + 🎃 👻 🦇 🕷️                   |
   | Ninguna   | solo los fijos                          |
 
-  Seis por fila (los de la temática en una segunda fila), botones de 48 px, sin scroll horizontal en móvil.
+  Seis por fila (dos filas: 8 fijos + 4 de la temática, o 6 + 2 sin temática), botones de 48 px, sin scroll
+  horizontal en móvil (iPhone 13, Pixel 7).
   Al cambiar la temática en Ajustes la barra se actualiza sin recargar (va en `reactions.emojis` del estado).
 - Socket `reaction { emoji }`: el servidor exige jugador unido, emoji de la lista (fijos + los de la temática activa; uno de otra temática se descarta), fase permitida y Reacciones
   activadas, y limita a **1 cada 1,5 s por jugador** y **10 por segundo** en total. Lo demás se descarta sin

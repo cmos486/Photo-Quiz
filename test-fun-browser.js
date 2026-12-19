@@ -138,7 +138,7 @@ const adminState = async () => (await api('GET', '/api/state')).data;
       check((await lucia.textContent('[data-testid=reaction-hint]')).trim() === 'Envía una reacción a la pantalla', 'móvil: «Envía una reacción a la pantalla» sobre la barra');
       const barEmojis = () => lucia.locator('[data-testid=reaction-bar] button').allTextContents();
       const theme0 = (await adminState()).theme;
-      const sets = { none: '😂😮😍👏🙈📸', navidad: '😂😮😍👏🙈📸🎄🎅🎁⛄', halloween: '😂😮😍👏🙈📸🎃👻🦇🕷️' };
+      const sets = { none: '😂😮😍👏🙈📸😭🤦', navidad: '😂😮😍👏🙈📸😭🤦🎄🎅🎁⛄', halloween: '😂😮😍👏🙈📸😭🤦🎃👻🦇🕷️' };
       for (const [t, list] of Object.entries(sets)) {
         await api('POST', '/api/admin/theme', { theme: t });
         const ok = await lucia.waitForFunction((l) => [...document.querySelectorAll('[data-testid=reaction-bar] button')].map(b => b.textContent).join('') === l, list, { timeout: 3000 }).then(() => true, () => false);
@@ -150,7 +150,7 @@ const adminState = async () => (await api('GET', '/api/state')).data;
             return { rows: new Set(bs.map(r => Math.round(r.top))).size, minSize: Math.min(...bs.map(r => Math.min(r.width, r.height))),
               inside: bs.every(r => r.left >= 0 && r.right <= innerWidth), hScroll: document.documentElement.scrollWidth > innerWidth };
           });
-          check(m.rows === (t === 'none' ? 1 : 2) && m.minSize >= 44 && m.inside && !m.hScroll, `${t} en ${dev}: ${m.rows} fila(s), botones ≥ 44 px, sin scroll horizontal`, m);
+          check(m.rows === 2 && m.minSize >= 44 && m.inside && !m.hScroll, `${t} en ${dev}: ${m.rows} fila(s), botones ≥ 44 px, sin scroll horizontal`, m);
           if (t === 'navidad') await shot(lucia, `02b-movil-reacciones-navidad-${dev.replace(' ', '')}`);
         }
         if (t === 'navidad') {
@@ -158,6 +158,12 @@ const adminState = async () => (await api('GET', '/api/state')).data;
           await marco.click('[data-testid=reaction-bar] button:has-text("🎅")');
           await sleep(500);
           check((await tv.locator('[data-testid=tv-reaction]').allTextContents()).some(x => x.includes('🎅')), 'TV: llega 🎅 de Navidad');
+          for (const sad of ['😭', '🤦']) {
+            await sleep(1600);
+            await marco.click(`[data-testid=reaction-bar] button:has-text("${sad}")`);
+            await sleep(500);
+            check((await tv.locator('[data-testid=tv-reaction]').allTextContents()).some(x => x.includes(sad)), `TV: llega ${sad} (fijo)`);
+          }
           await shot(tv, '02c-tv-reaccion-navidad');
         }
         if (t === 'halloween') {

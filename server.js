@@ -192,7 +192,7 @@ const GALLERY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Emoji reactions from the phones to the TV (never stored). Only while revealing / ranking / podium.
 addColumnIfMissing('session', 'reactions_enabled', 'INTEGER DEFAULT 1');
 // Reactions: a fixed set plus the active theme's set (the theme can change live)
-const REACTIONS_BASE = ['😂', '😮', '😍', '👏', '🙈', '📸'];
+const REACTIONS_BASE = ['😂', '😮', '😍', '👏', '🙈', '📸', '😭', '🤦'];
 const REACTIONS_THEME = { navidad: ['🎄', '🎅', '🎁', '⛄'], halloween: ['🎃', '👻', '🦇', '🕷️'], none: [] };
 const reactionList = (session) => [...REACTIONS_BASE, ...(REACTIONS_THEME[session.theme] || [])];
 const REACTION_PLAYER_MS = 1500;  // at most one reaction per player every 1.5 s

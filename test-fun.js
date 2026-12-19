@@ -357,7 +357,7 @@ async function play(players, plan, opts = {}) {
   check(er && er.data.emoji === '📸' && !/[<>]/.test(er.data.name), 'el nombre llega como texto sin etiquetas', er && er.data);
 
   // Emoji set: the fixed one plus the active theme's; a theme change applies live (state broadcast)
-  const FIXED = ['😂', '😮', '😍', '👏', '🙈', '📸'];
+  const FIXED = ['😂', '😮', '😍', '👏', '🙈', '📸', '😭', '🤦'];
   const XMAS = ['🎄', '🎅', '🎁', '⛄'], HALLOWEEN = ['🎃', '👻', '🦇', '🕷️'];
   const theme0 = (await pub()).theme;
   const lastEmojis = (c) => { const st = c.events.filter(e => e.ev === 'state_update').pop(); return st && st.data.reactions && st.data.reactions.emojis; };
