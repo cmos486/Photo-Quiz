@@ -44,6 +44,9 @@ const adminState = async () => (await api('GET', '/api/state')).data;
   if (!PASS) { console.error('Falta ADMIN_PASSWORD'); process.exit(2); }
   fs.mkdirSync(SHOTS, { recursive: true });
   token = (await api('POST', '/api/admin/login', { password: PASS })).data.token;
+  // Ties by points share a step here: speed tie-break off (test-tiebreak.js covers it); restored at the end
+  const tiebreak0 = (await api('GET', '/api/state')).data.tiebreak !== false;
+  await api('POST', '/api/admin/tiebreak', { enabled: false });
   const st0 = await adminState();
   if (st0.authors.length || st0.photos.length || st0.players.length || st0.session.state !== 'lobby') {
     console.error('ABORTADO: el servidor debe estar vacío (prueba solo para local)'); process.exit(3);
@@ -292,6 +295,7 @@ const adminState = async () => (await api('GET', '/api/state')).data;
   await browser.close();
   socks.forEach(s => s.close());
   await api('POST', '/api/admin/purge', { includeHistory: false });
+  await api('POST', '/api/admin/tiebreak', { enabled: tiebreak0 });
   console.log(`\nCapturas en ${SHOTS}`);
   console.log(failures.length ? `\n=== ${failures.length} FALLO(S) ===\n - ${failures.join('\n - ')}` : '\n=== OK ===');
   process.exit(failures.length ? 1 : 0);

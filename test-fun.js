@@ -114,6 +114,9 @@ async function play(players, plan, opts = {}) {
 (async () => {
   if (!PASS || !DB_FILE) { console.error('Faltan ADMIN_PASSWORD y DB'); process.exit(2); }
   token = (await api('POST', '/api/admin/login', { password: PASS })).data.token;
+  // Ties by points share a step here: speed tie-break off (test-tiebreak.js covers it); restored at the end
+  const tiebreak0 = (await api('GET', '/api/state')).data.tiebreak !== false;
+  await api('POST', '/api/admin/tiebreak', { enabled: false });
   if (!token) throw new Error('login');
   const st0 = await adminState();
   if (st0.authors.length || st0.photos.length || st0.players.length || st0.session.state !== 'lobby') {
@@ -406,8 +409,9 @@ async function play(players, plan, opts = {}) {
   const gone = await get(g.token);
   check(gone.status === 404 && gone.body === na.body, 'tras «Borrar datos»: mismo 404 «Galería no disponible»');
 
-  // cleanup: test batch (never the real ones)
+  // cleanup: test batch (never the real ones); tie-break setting as it was
   await api('DELETE', `/api/admin/batches/${batch.id}`);
+  await api('POST', '/api/admin/tiebreak', { enabled: tiebreak0 });
   console.log(failures.length ? `\n=== ${failures.length} FALLO(S) ===\n - ${failures.join('\n - ')}` : '\n=== OK ===');
   process.exit(failures.length ? 1 : 0);
 })().catch(e => { console.error('Error fatal:', e); process.exit(1); });

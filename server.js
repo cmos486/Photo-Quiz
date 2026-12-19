@@ -200,6 +200,10 @@ const REACTION_GLOBAL_PER_S = 10; // and at most 10 per second to the TV, all pl
 const reactionsOpen = (session) => session.state === 'revealed' || session.state === 'finished';
 // TV sound effects (synthesised in the browser): on/off and their own volume, separate from the music
 addColumnIfMissing('session', 'sfx_enabled', 'INTEGER DEFAULT 1');
+// Tie-break by speed: equal points -> lower average answer time over the player's hits goes first (a setting:
+// survives reset and Borrar datos, like the others)
+addColumnIfMissing('session', 'speed_tiebreak', 'INTEGER DEFAULT 1');
+addColumnIfMissing('game_history_players', 'tiebreak', 'INTEGER DEFAULT 0');
 addColumnIfMissing('session', 'sfx_volume', 'INTEGER DEFAULT 60'); // 0..100
 const sfxInfo = (session) => ({ enabled: !!session.sfx_enabled, volume: session.sfx_volume ?? 60 });
 const reactionsInfo = (session) => ({ enabled: !!session.reactions_enabled, open: reactionsOpen(session), emojis: reactionList(session) });
@@ -275,7 +279,7 @@ function archiveGame() {
   const flag = db.prepare('SELECT archived FROM session WHERE id = 1').get();
   if (flag && flag.archived) return null;
 
-  const players = db.prepare('SELECT * FROM players ORDER BY score DESC, name').all();
+  const players = rankedPlayers(); // final order and dense place (speed tie-break when on)
   const items = getItems(); // photos mode: all photos, as before
 
   // Only archive if there were players and rounds (a real game happened)
@@ -293,7 +297,7 @@ function archiveGame() {
     const gameId = result.lastInsertRowid;
 
     const insertPlayer = db.prepare(
-      'INSERT INTO game_history_players (game_id, player_name, score, correct_votes, total_votes, position) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO game_history_players (game_id, player_name, score, correct_votes, total_votes, position, tiebreak) VALUES (?, ?, ?, ?, ?, ?, ?)'
     );
 
     players.forEach((player, index) => {
@@ -304,7 +308,7 @@ function archiveGame() {
         'SELECT (SELECT COUNT(*) FROM votes WHERE player_id = @pid) + (SELECT COUNT(*) FROM question_votes WHERE player_id = @pid) as cnt'
       ).get({ pid: player.id }).cnt;
 
-      insertPlayer.run(gameId, player.name, player.score, correctVotes, totalVotes, index + 1);
+      insertPlayer.run(gameId, player.name, player.score, correctVotes, totalVotes, player.place || index + 1, player.tiebreak ? 1 : 0);
     });
     db.prepare('UPDATE session SET archived = 1 WHERE id = 1').run();
 
@@ -497,6 +501,40 @@ function visibleStreaks(stats) {
   return Object.fromEntries(Object.entries(stats.byPlayer).filter(([, st]) => st.streak >= 2).map(([id, st]) => [id, st.streak]));
 }
 
+// --- Ranking with the speed tie-break ---
+// Average elapsed_ms of each player's correct answers (photos and questions) over the revealed rounds.
+function hitTimes(session, items = getItems(session)) {
+  const keys = new Set(revealedRounds(session, items).map(itemKey));
+  const acc = {};
+  const add = (pid, k, ms) => {
+    if (!keys.has(k) || ms === null || ms === undefined) return;
+    const a = acc[pid] || (acc[pid] = { sum: 0, n: 0 });
+    a.sum += ms; a.n++;
+  };
+  for (const v of db.prepare('SELECT player_id, photo_id, elapsed_ms FROM votes WHERE is_correct = 1').all()) add(v.player_id, `photo:${v.photo_id}`, v.elapsed_ms);
+  for (const v of db.prepare('SELECT player_id, question_id, elapsed_ms FROM question_votes WHERE is_correct = 1').all()) add(v.player_id, `question:${v.question_id}`, v.elapsed_ms);
+  return Object.fromEntries(Object.entries(acc).map(([pid, a]) => [pid, Math.round(a.sum / a.n)]));
+}
+// Players in final order with their dense place. Tie-break on: equal points are ordered by average hit time
+// (no hits = behind); equal points AND equal time share the place. tiebreak: true when the place was decided by
+// speed (someone else has the same points but another place). Off: points only, as before.
+function rankedPlayers(session = stmts.getSession.get()) {
+  const players = stmts.getPlayers.all(); // score DESC, name
+  const on = !!session.speed_tiebreak;
+  const times = on ? hitTimes(session) : {};
+  const t = (p) => (times[p.id] === undefined ? Infinity : times[p.id]);
+  const cmpTime = (a, b) => (t(a) === t(b) ? 0 : t(a) < t(b) ? -1 : 1);
+  if (on) players.sort((a, b) => b.score - a.score || cmpTime(a, b) || a.name.localeCompare(b.name));
+  let place = 0, prev = null;
+  for (const p of players) {
+    if (!prev || prev.score !== p.score || (on && cmpTime(prev, p) !== 0)) place++;
+    p.place = place;
+    prev = p;
+  }
+  for (const p of players) p.tiebreak = on && players.some(o => o.score === p.score && o.place !== p.place);
+  return players;
+}
+
 // --- Final podium (step by step, no spoilers) ---
 // Players are grouped by score (ties share a step). Places are dense: 1st, 2nd and 3rd step = the three
 // highest distinct scores. Steps are revealed 3rd -> 2nd -> 1st; until the 1st is revealed nobody gets the
@@ -504,10 +542,10 @@ function visibleStreaks(stats) {
 const PODIUM_DRUMROLL_MS = 1500; // drumroll on the TV between "next place" and the place itself
 function podiumGroups() {
   const groups = [];
-  for (const p of stmts.getPlayers.all()) { // score DESC
+  for (const p of rankedPlayers()) { // final order, dense places (speed tie-break when on)
     const g = groups[groups.length - 1];
-    if (g && g.score === p.score) g.players.push({ id: p.id, name: p.name });
-    else groups.push({ place: groups.length + 1, score: p.score, players: [{ id: p.id, name: p.name }] });
+    if (g && g.place === p.place) g.players.push({ id: p.id, name: p.name });
+    else groups.push({ place: p.place, score: p.score, tiebreak: p.tiebreak, players: [{ id: p.id, name: p.name }] });
   }
   return groups;
 }
@@ -531,7 +569,8 @@ function scoresHidden(session, items) {
   if (session.state === 'revealed') return session.current_photo_index >= (items || getItems(session)).length - 1;
   return false;
 }
-const hideScores = (players) => players.map(({ score, ...p }) => p).sort((a, b) => a.name.localeCompare(b.name));
+// Nothing that gives the order away: no score, place or tie-break flag; alphabetical
+const hideScores = (players) => players.map(({ score, place, tiebreak, ...p }) => p).sort((a, b) => a.name.localeCompare(b.name));
 let podiumPending = null; // timer of the step being announced (drumroll)
 
 // --- Express + Socket.io ---
@@ -658,7 +697,7 @@ function getFullState() {
   const session = stmts.getSession.get();
   const authors = stmts.getAuthors.all();
   const photos = stmts.getPhotos.all();
-  const players = stmts.getPlayers.all();
+  const players = rankedPlayers(session);
   const items = getItems(session);
   const item = items[session.current_photo_index] || null;
 
@@ -767,6 +806,7 @@ function statePayload(state) {
     streaks: state.streaks,               // { playerId: n } consecutive hits (n >= 2), revealed rounds only
     reactions: reactionsInfo(state.session),
     sfx: sfxInfo(state.session),
+    tiebreak: !!state.session.speed_tiebreak, // speed tie-break setting
     ...autoInfo(state.session),
   };
 }
@@ -843,7 +883,7 @@ app.get('/api/state', (req, res) => {
       state.currentPhoto = p;
     }
   }
-  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), roundElapsedMs: state.session.state === 'playing' ? roundElapsed(state.session) : null, reactions: reactionsInfo(state.session), sfx: sfxInfo(state.session), ...autoInfo(state.session) });
+  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), roundElapsedMs: state.session.state === 'playing' ? roundElapsed(state.session) : null, reactions: reactionsInfo(state.session), sfx: sfxInfo(state.session), tiebreak: !!state.session.speed_tiebreak, ...autoInfo(state.session) });
 });
 
 // ---- All routes below require admin auth ----
@@ -1061,7 +1101,7 @@ function doReveal() {
   updatePoints();
 
   const hidden = scoresHidden(stmts.getSession.get());
-  const ranking = hidden ? null : stmts.getPlayers.all();
+  const ranking = hidden ? null : rankedPlayers();
 
   // Send individual results to each voter
   for (const vote of votes) {
@@ -1105,7 +1145,7 @@ function doRevealQuestion(item, session) {
     }
   })();
   const hidden = scoresHidden(stmts.getSession.get());
-  const ranking = hidden ? null : stmts.getPlayers.all();
+  const ranking = hidden ? null : rankedPlayers();
   const correctText = q.options[q.correctIndex];
   for (const vote of votes) {
     const correct = vote.option_index === q.correctIndex;
@@ -1323,6 +1363,16 @@ app.post('/api/admin/points-apply', requireAdmin, (req, res) => {
 });
 
 // --- Admin: fun settings, applied live ({ reactions?: boolean, sfx?: boolean, sfxVolume?: 0..100 })
+// Speed tie-break on/off. Not while the results are on screen (finished): the podium / history would change.
+app.post('/api/admin/tiebreak', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  if (typeof b.enabled !== 'boolean') return res.status(400).json({ error: 'enabled debe ser true o false' });
+  if (stmts.getSession.get().state === 'finished') return res.status(409).json({ error: 'No se puede cambiar con los resultados en pantalla; reinicia la partida antes' });
+  db.prepare('UPDATE session SET speed_tiebreak = ? WHERE id = 1').run(b.enabled ? 1 : 0);
+  broadcastState();
+  res.json({ ok: true, tiebreak: b.enabled });
+});
+
 app.post('/api/admin/fx', requireAdmin, (req, res) => {
   const b = req.body || {};
   if (b.reactions !== undefined && typeof b.reactions !== 'boolean') return res.status(400).json({ error: 'reactions debe ser true o false' });
@@ -1566,7 +1616,7 @@ app.post('/api/admin/gallery', requireAdmin, (req, res) => {
   const photos = revealedRounds(session, getItems(session)).filter(it => it.type === 'photo')
     .map(it => ({ id: it.photo.id, filename: it.photo.filename, author: authors.get(it.photo.author_id) || 'Desconocido', points: it.points }));
   if (!photos.length) return res.status(409).json({ error: 'Esta partida no tiene fotos' });
-  const podium = groups.slice(0, podiumTotal(groups)).map(g => ({ place: g.place, score: g.score, names: g.players.map(p => p.name) }));
+  const podium = groups.slice(0, podiumTotal(groups)).map(g => ({ place: g.place, score: g.score, tiebreak: !!g.tiebreak, names: g.players.map(p => p.name) }));
   db.prepare('DELETE FROM gallery_links WHERE expires_at <= ?').run(Date.now()); // housekeeping
   const token = crypto.randomBytes(24).toString('base64url'); // 192 random bits
   const now = Date.now();
@@ -1594,6 +1644,7 @@ function galleryPage(title, body) {
   .step { flex: 1; text-align: center; }
   .step .names { font-weight: 700; font-size: 1.05rem; word-break: break-word; }
   .step .pts { color: #f7c948; font-weight: 700; margin-bottom: 6px; }
+  .step .tb { color: #9ca3af; font-size: .75rem; margin: -4px 0 6px; }
   .block { border-radius: 14px 14px 0 0; font-size: 2rem; padding-top: 10px; }
   .p1 .block { height: 150px; background: linear-gradient(#f7c948, #c9952b); }
   .p2 .block { height: 110px; background: linear-gradient(#d9dee5, #9aa4b1); }
@@ -1627,7 +1678,7 @@ app.get('/galeria/:token', rateLimitMiddleware('gallery', 60, 60000), (req, res)
   if (!photos.length) return galleryUnavailable(res);
   const medal = ['', '🥇', '🥈', '🥉'];
   const podium = [2, 1, 3].map(place => (snap.podium || []).find(g => g.place === place)).filter(Boolean)
-    .map(g => `<div class="step p${g.place}"><div class="names">${g.names.map(escHtml).join('<br>')}</div><div class="pts">${g.score} pts</div><div class="block">${medal[g.place]}</div></div>`).join('');
+    .map(g => `<div class="step p${g.place}"><div class="names">${g.names.map(escHtml).join('<br>')}</div><div class="pts">${g.score} pts</div>${g.tiebreak ? '<div class="tb">desempate por rapidez</div>' : ''}<div class="block">${medal[g.place]}</div></div>`).join('');
   const grid = photos.map(p => `<figure><img src="/photos/${encodeURIComponent(path.basename(p.filename))}" alt="Foto de ${escHtml(p.author)}" loading="lazy">
 <figcaption><b>📸 ${escHtml(p.author)}</b><span>${p.points} ${p.points === 1 ? 'punto' : 'puntos'}</span></figcaption></figure>`).join('');
   res.send(galleryPage('Galería · Photo Quiz', `<h1>📷 Photo Quiz</h1><p class="sub">Las fotos de la partida y quién hizo cada una</p>

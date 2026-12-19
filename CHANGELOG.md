@@ -1,5 +1,18 @@
 # Changelog — rama review-evento
 
+## Desempate por rapidez
+
+- Ajuste nuevo *Ajustes → Desempate → Desempate por rapidez* (activado por defecto; `POST /api/admin/tiebreak`,
+  `session.speed_tiebreak`; sobrevive a reset y «Borrar datos»; no se cambia con los resultados en pantalla).
+- Activado: a igualdad de puntos va delante quien tenga menor tiempo medio de respuesta en sus aciertos
+  (`elapsed_ms` ya guardado, fotos y preguntas); sin aciertos, detrás; empate también en tiempo, puesto
+  compartido. Se aplica en el ranking final, el podio, «Has quedado Nº», el resumen, las medallas, el historial
+  (puesto denso y marca de desempate) y la galería. Nota discreta «desempate por rapidez» en el podio y el
+  ranking final. Desactivado: comportamiento anterior.
+- Sin spoilers como antes: hasta el 1º, nada lleva puntos, puesto ni marca de desempate.
+- Prueba: `test-tiebreak.js`. `test-fun.js` y `test-fun-browser.js` (empates compartiendo escalón) lo
+  desactivan durante la prueba y lo restauran.
+
 ## Sin respuestas accidentales al cambiar de ronda
 
 - Corrección (evento real): un toque en la barra de reacciones justo cuando el admin pasaba de ronda caía en un

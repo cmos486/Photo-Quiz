@@ -366,9 +366,19 @@ Regla común: **nada de esto adelanta respuestas, autores ni el ranking final**,
   los 1,5 s guarda el paso y emite `podium_step { step, total, place, group }` con **solo** ese escalón. Un
   clic durante el redoble se ignora (además del bloqueo de 800 ms del botón). Tras el 1º, otro paso muestra
   el ranking completo; después, 400.
-- Escalones = las 3 puntuaciones más altas **distintas**: los empatados comparten escalón y se revelan
-  juntos; con menos de 3 puntuaciones distintas hay menos escalones. Los puestos son «densos» (1º, 2º, 3º
-  por escalón), también en el resumen del móvil y en las medallas del ranking final.
+- Escalones = los 3 primeros **puestos distintos**: los empatados comparten escalón y se revelan juntos; con
+  menos de 3 puestos distintos hay menos escalones. Los puestos son «densos» (1º, 2º, 3º por escalón), también
+  en el resumen del móvil y en las medallas del ranking final.
+- **Desempate por rapidez** (ajuste, activado por defecto): a igualdad de puntos va delante quien tenga menor
+  **tiempo medio de respuesta en sus aciertos** (`elapsed_ms` de `votes` y `question_votes`, fotos y preguntas,
+  solo de las rondas reveladas); quien no tenga aciertos va detrás; si también empatan en tiempo (ms redondeados)
+  comparten puesto. Un único cálculo en el servidor (`rankedPlayers()` en `server.js`) da el orden y el puesto
+  (`place`) y marca `tiebreak: true` en quien tiene los mismos puntos que alguien de otro puesto. Lo usan el
+  ranking final y sus medallas, el podio (`group.tiebreak`), «Has quedado Nº» y el resumen (`final_result`), el
+  historial (`game_history_players.position` = puesto denso, `tiebreak`) y la galería. En el podio y el ranking
+  final se muestra la nota «desempate por rapidez». Desactivado: solo puntos, como antes. Las reglas sin
+  spoilers no cambian: mientras las puntuaciones están ocultas, los jugadores van sin `score`, `place` ni
+  `tiebreak`, por orden alfabético.
 - Persistido en `session.podium_step` (0 = nada revelado; `total + 1` = ranking completo) y
   `session.played_items` (rondas jugadas). El estado (`state_update`, `/api/state`) incluye
   `podium { step, total, revealed, done, ranking, pending }`, con `revealed` = solo los escalones ya
@@ -437,6 +447,10 @@ móvil; el móvil anima la llegada a 3. No da puntos.
 
 `POST /api/admin/fx { reactions?: boolean, sfx?: boolean, sfxVolume?: 0..100 }` (400 si no son válidos). Se
 aplican en caliente: el estado lleva `reactions { enabled, open, emojis }` y `sfx { enabled, volume }`.
+
+`POST /api/admin/tiebreak { enabled: boolean }` (*Ajustes → Desempate*): desempate por rapidez; 400 si no es
+booleano, 409 con la partida terminada (resultados en pantalla; se cambia tras reiniciar). Se guarda en
+`session.speed_tiebreak` (por defecto 1) y sobrevive a reset y a «Borrar datos». El estado lleva `tiebreak`.
 
 ### Galería compartible
 
@@ -571,6 +585,7 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `test-player-texts-browser.js` | Chrome (Playwright): textos del móvil en portada y lobby (genéricos) y en partida de fotos, preguntas y mixta (texto y estado de cada ronda); cero errores de JS | `ADMIN_PASSWORD=xxx node test-player-texts-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-tv-music-browser.js` | Chrome (Playwright) con autoplay bloqueado y permitido (y Firefox si está instalado en Playwright): un clic en la pantalla arranca música y efectos y quita el aviso; silencio recordado tras recargar; con autoplay, suena sin clic; cero errores de JS. Necesita una pista en `audio/` del servidor | `ADMIN_PASSWORD=xxx node test-tv-music-browser.js http://localhost:3001 [--shots DIR] [--no-firefox]` |
 | `test-tv-lobby-browser.js` | Chrome (Playwright): «Cómo se juega» en el lobby de la TV con las 3 temáticas a 1920x1080 y 1366x768 y 21 jugadores (bloque, QR de tamaño suficiente, lista visible, sin scroll, contraste), misma fuente que el móvil, línea de reacciones según Ajustes, desaparece al empezar; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-lobby-browser.js http://localhost:3001 [--shots DIR]` |
+| `test-tiebreak.js` | Desempate por rapidez: 3 jugadores empatados a puntos con distinto tiempo quedan 1º, 2º y 3º (podio, ranking final, `final_result`, historial y galería, con nota); sin aciertos, detrás y compartiendo; empate total de tiempos comparte puesto; desactivado = comportamiento anterior; sin filtraciones antes de cada paso del podio; ajuste 400/409 y sobrevive a reset y «Borrar datos» (servidor vacío, solo local) | `ADMIN_PASSWORD=xxx DB=./data/quiz.db node test-tiebreak.js http://localhost:3001` |
 | `test-round-lock-browser.js` | Chrome (Playwright, Pixel 7 táctil), partida mixta: justo al pasar de ronda un toque donde estaba la barra de reacciones (sobre un botón de voto) y otro sobre un botón no registran respuesta; botones atenuados y deshabilitados; pasados 1,5 s sí; recarga a mitad de ronda: activos al momento; recarga justo al empezar: bloqueados hasta 1,5 s desde el inicio de la ronda; cero errores de JS. Servidor vacío, lote `TEST-LOCK`, hace «Borrar datos» (solo local) | `ADMIN_PASSWORD=xxx node test-round-lock-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-tv-music-gaps-browser.js` | Chrome (Playwright), pista sintética generada con ffmpeg (tono, 6 s de silencio, tono, 3 s de silencio final): nunca más de 1 s de silencio, el bucle vuelve a empezar, tras efectos solapados el volumen vuelve exactamente al configurado; cero errores de JS. Temática «ninguna» y sin `audio/ambient.mp3` propio (solo local) | `ADMIN_PASSWORD=xxx node test-tv-music-gaps-browser.js http://localhost:3001` |
 | `test-tv-audio-browser.js` | Chrome (Playwright): aviso «Sonido bloqueado» en la TV sin interacción (sin tapar foto ni pregunta), desaparece tras un clic, no sale con efectos desactivados y sin música ni con autoplay permitido; nunca en móvil/admin; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-audio-browser.js http://localhost:3001 [--shots DIR]` |
