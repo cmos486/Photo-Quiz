@@ -123,6 +123,14 @@ se guardan en la tabla `question_votes`.
   partida y en cada *Siguiente*) hasta que llega la respuesta (`elapsed_ms` en `votes` / `question_votes`);
   `puntos = max(1, round(base × (1 − 0,5 × min(t, ventana) / ventana)))`, es decir, del 100 % al 50 %. Los fallos
   dan 0. La insignia dice «HASTA N PUNTOS». No hay temporizador: el admin sigue revelando y pasando de ronda.
+- **Bloqueo de 1,5 s al empezar cada ronda** (móvil, fotos y preguntas): los botones de voto / respuesta salen
+  atenuados y deshabilitados durante `ROUND_INPUT_LOCK_MS` (1500 ms, en `index.html`) y luego se activan con una
+  transición; mientras tanto no aceptan toques ni clics. Evita que un toque pensado para la barra de reacciones
+  (que desaparece al pasar de ronda) conteste sin querer. Se mide desde el inicio de la ronda en el servidor
+  (`roundElapsedMs` en `state_update` y `/api/state`, solo en `playing`): si el móvil recarga o reconecta con la
+  ronda ya empezada hace más de 1,5 s, los botones salen activos al momento; si hace menos, solo espera lo que
+  falte. El bloqueo es igual para todos, así que el modo rápido no cambia: todos pierden los mismos 1,5 s de la
+  ventana (el 100 % ya no es alcanzable al instante, pero el orden por rapidez se mantiene).
 - Los puntos concedidos se guardan en `votes.points` / `question_votes.points` al revelar y se suman a la
   puntuación del jugador. `state_update` lleva `roundPoints` (base de la ronda), `speedMode`, `speedWindow` y,
   solo tras revelar, `roundAwards { playerId: puntos }`; `revealed` lleva también `roundPoints` y `roundAwards`;
@@ -563,6 +571,7 @@ datos. Nunca contra producción salvo una QA planificada. Ver la cabecera de cad
 | `test-player-texts-browser.js` | Chrome (Playwright): textos del móvil en portada y lobby (genéricos) y en partida de fotos, preguntas y mixta (texto y estado de cada ronda); cero errores de JS | `ADMIN_PASSWORD=xxx node test-player-texts-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-tv-music-browser.js` | Chrome (Playwright) con autoplay bloqueado y permitido (y Firefox si está instalado en Playwright): un clic en la pantalla arranca música y efectos y quita el aviso; silencio recordado tras recargar; con autoplay, suena sin clic; cero errores de JS. Necesita una pista en `audio/` del servidor | `ADMIN_PASSWORD=xxx node test-tv-music-browser.js http://localhost:3001 [--shots DIR] [--no-firefox]` |
 | `test-tv-lobby-browser.js` | Chrome (Playwright): «Cómo se juega» en el lobby de la TV con las 3 temáticas a 1920x1080 y 1366x768 y 21 jugadores (bloque, QR de tamaño suficiente, lista visible, sin scroll, contraste), misma fuente que el móvil, línea de reacciones según Ajustes, desaparece al empezar; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-lobby-browser.js http://localhost:3001 [--shots DIR]` |
+| `test-round-lock-browser.js` | Chrome (Playwright, Pixel 7 táctil), partida mixta: justo al pasar de ronda un toque donde estaba la barra de reacciones (sobre un botón de voto) y otro sobre un botón no registran respuesta; botones atenuados y deshabilitados; pasados 1,5 s sí; recarga a mitad de ronda: activos al momento; recarga justo al empezar: bloqueados hasta 1,5 s desde el inicio de la ronda; cero errores de JS. Servidor vacío, lote `TEST-LOCK`, hace «Borrar datos» (solo local) | `ADMIN_PASSWORD=xxx node test-round-lock-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-tv-music-gaps-browser.js` | Chrome (Playwright), pista sintética generada con ffmpeg (tono, 6 s de silencio, tono, 3 s de silencio final): nunca más de 1 s de silencio, el bucle vuelve a empezar, tras efectos solapados el volumen vuelve exactamente al configurado; cero errores de JS. Temática «ninguna» y sin `audio/ambient.mp3` propio (solo local) | `ADMIN_PASSWORD=xxx node test-tv-music-gaps-browser.js http://localhost:3001` |
 | `test-tv-audio-browser.js` | Chrome (Playwright): aviso «Sonido bloqueado» en la TV sin interacción (sin tapar foto ni pregunta), desaparece tras un clic, no sale con efectos desactivados y sin música ni con autoplay permitido; nunca en móvil/admin; cero errores de JS | `ADMIN_PASSWORD=xxx node test-tv-audio-browser.js http://localhost:3001 [--shots DIR]` |
 | `test-fun-browser.js` | Lo mismo en Chrome (Playwright) con capturas: podio en TV/admin/móvil, reacciones, racha, resumen, galería, interruptores en caliente y Web Audio; cero errores de JS | `ADMIN_PASSWORD=xxx node test-fun-browser.js http://localhost:3001 [--shots DIR]` |

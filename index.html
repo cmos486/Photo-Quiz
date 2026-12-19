@@ -33,6 +33,10 @@
     .pq-streak-burst { animation: pqBurst 1.6s ease-out both; }
     @keyframes pqBurst { 0% { transform: scale(.2); opacity: 0; } 20% { transform: scale(1.25); opacity: 1; } 35% { transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-30px); } }
     /* Reacciones en la TV: suben por los bordes (nunca por el centro) y se desvanecen */
+    /* Answer buttons at the start of a round: dimmed and inert, then they fade in (ROUND_INPUT_LOCK_MS) */
+    .pq-round-input { transition: opacity .35s ease-out, transform .35s ease-out, filter .35s ease-out; }
+    .pq-round-input.is-locked { opacity: .35; transform: translateY(6px) scale(.98); filter: grayscale(.6); pointer-events: none; }
+    .pq-round-input.is-locked button { cursor: default; }
     .pq-reaction { position: fixed; bottom: 0; z-index: 55; pointer-events: none; text-align: center; animation: pqFloat 3.2s ease-out forwards; }
     .pq-reaction .e { font-size: 3.5rem; line-height: 1; filter: drop-shadow(0 2px 6px rgba(0,0,0,.5)); }
     .pq-reaction .n { font-size: .8rem; color: #fff; background: rgba(0,0,0,.55); border-radius: 999px; padding: 1px 8px; white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
@@ -983,6 +987,7 @@
             <li><b>Revelar</b> → <b>Siguiente</b>… hasta el final, tanto en fotos como en preguntas. Cada acierto suma los puntos de esa ronda (<span x-text="pointsLimits.default"></span> por defecto, de <span x-text="pointsLimits.min"></span> a <span x-text="pointsLimits.max"></span>: se cambian en cada foto y en cada pregunta). Al terminar llega el <b>podio</b> (ver abajo); la partida queda en <i>Estadísticas</i> cuando se revela el 1º.</li>
             <li><b>Dónde se cambian los puntos</b>: en cada miniatura de foto, junto a cada pregunta de la lista al elegir preguntas en <i>Juego</i> y en el formulario de <i>Preguntas</i> (los dos últimos son el mismo dato). En <i>Ajustes → Puntos por defecto</i> eliges lo que vale una foto al subirla y una pregunta nueva, y <b>Aplicar a todas</b> pone ese valor en todas las fotos o preguntas (pide confirmación con cuántas cambian; solo sin partida en curso). Lo que se ve al empezar es lo que vale la ronda: cambiarlo durante la partida no la afecta.</li>
             <li><b>Modo rápido</b> (opcional, al empezar): una respuesta correcta vale el 100 % de los puntos si llega al instante y baja hasta el 50 % al final de la <i>ventana</i> (<span x-text="speedLimits.default"></span> s por defecto); después, el 50 %. La ventana se puede cambiar al empezar, de <span x-text="speedLimits.min"></span> a <span x-text="speedLimits.max"></span> s. Mínimo 1 punto. Fallar da 0. No hay cuenta atrás: tú sigues decidiendo cuándo revelar. En pantalla se ve «HASTA N PUNTOS».</li>
+            <li><b>Inicio de ronda</b>: en los móviles, los botones de respuesta salen atenuados y no se pueden pulsar durante 1,5 s (así un toque que iba a las reacciones no contesta sin querer). Es igual para todos, también en modo rápido.</li>
           </ol>
         </div>
 
@@ -1306,9 +1311,9 @@
             <p x-show="voteError" class="text-center text-sm text-red-600 mb-3" x-text="voteError"></p>
             <div x-show="votePending && !hasVotedCurrent" class="text-center text-indigo-600 py-6 font-medium">Enviando respuesta...</div>
             <template x-if="!hasVotedCurrent && !votePending && question">
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pq-round-input" :class="inputLocked && 'is-locked'" data-testid="answer-grid">
                 <template x-for="(opt, i) in question.options" :key="i">
-                  <button @click="answer(i)" :style="'background:' + optionColors[i]"
+                  <button @click="answer(i)" :disabled="inputLocked" :style="'background:' + optionColors[i]"
                           class="w-full text-left px-4 py-5 rounded-xl text-white font-bold text-lg sm:text-xl shadow active:scale-95 transition flex items-center gap-3">
                     <span class="w-9 h-9 shrink-0 rounded-lg bg-black/25 flex items-center justify-center" x-text="optionLetters[i]"></span>
                     <span x-text="opt"></span>
@@ -1335,9 +1340,9 @@
             <p x-show="voteError" class="text-center text-sm text-red-600 mb-3" x-text="voteError"></p>
             <div x-show="votePending && !hasVotedCurrent" class="text-center text-indigo-600 py-6 font-medium">Enviando voto...</div>
             <template x-if="!hasVotedCurrent && !votePending">
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 pq-round-input" :class="inputLocked && 'is-locked'" data-testid="vote-grid">
                 <template x-for="a in authors" :key="a.id">
-                  <button @click="vote(a.id)"
+                  <button @click="vote(a.id)" :disabled="inputLocked"
                           class="pq-vote-btn w-full text-left px-4 py-3 sm:py-4 bg-white rounded-xl border-2 border-gray-200 hover:border-indigo-400 hover:bg-indigo-50 transition font-medium sm:text-lg"
                           x-text="a.name">
                   </button>
@@ -1687,6 +1692,9 @@
     // TV music: volume factor while an effect sounds; silent stretches are skipped MUSIC_GAP_LEAD s after they start,
     // landing MUSIC_GAP_TAIL s before the next sound (a short breath between songs, never more than ~1 s of silence)
     const MUSIC_DUCK = 0.3, MUSIC_GAP_LEAD = 0.15, MUSIC_GAP_TAIL = 0.25;
+    // Phones: when a round starts the vote / answer buttons stay disabled this long (a tap meant for the reaction
+    // bar must not answer). Same for everyone, measured from the server's round start.
+    const ROUND_INPUT_LOCK_MS = 1500;
     function app() {
       // Storage can throw (private mode, blocked site data): never let that break the game.
       // If it fails, the player simply isn't remembered after a reload (a new player, as before).
@@ -1874,6 +1882,8 @@
         musicMuted: false,     // TV: muted by the operator with the music button (remembered in this browser)
         musicError: false,     // TV: the track failed to load (then it does not count as "should sound")
         audioBlocked: false,   // TV: show the "sound blocked" notice
+        inputLocked: false,
+        _lockKey: null,
         musicVolume: 0.3,
         musicGaps: [],
         _musicStarted: false,
@@ -2214,6 +2224,7 @@
             this.currentPhotoId = data.currentPhotoId;
             this.applyItem(data);
             this.itemKey = this.itemKeyOf(data);
+            this.applyRoundLock(data);
 
             // Server sends the author list on every state_update: clients that connected
             // before authors existed get vote buttons / TV bars without reloading.
@@ -2360,6 +2371,7 @@
             }
             this.applyItem(data);
             this.itemKey = this.itemKeyOf(data);
+            this.applyRoundLock(data);
             if (data.session.state === 'revealed' && data.currentPhoto) {
               const author = this.authors.find(a => a.id === data.currentPhoto.author_id);
               this.revealedAuthorName = data.currentPhotoAuthorName || (author ? author.name : this.revealedAuthorName);
@@ -2421,6 +2433,20 @@
           this.socket.emit('join', { playerId: this.playerId, name: this.playerName });
         },
 
+        // Once per round (phones): lock the answer buttons for what is left of ROUND_INPUT_LOCK_MS since the round
+        // started on the server. A reload / reconnection later than that gets active buttons at once.
+        applyRoundLock(data) {
+          if (this.view !== 'player') return;
+          if (this.gameState !== 'playing') { this._lockKey = null; this.inputLocked = false; clearTimeout(this._lockTimer); return; }
+          if (this._lockKey === this.itemKey) return;
+          this._lockKey = this.itemKey;
+          const elapsed = typeof data.roundElapsedMs === 'number' ? data.roundElapsedMs : ROUND_INPUT_LOCK_MS;
+          const left = ROUND_INPUT_LOCK_MS - elapsed;
+          clearTimeout(this._lockTimer);
+          this.inputLocked = left > 0;
+          if (left > 0) this._lockTimer = setTimeout(() => { this.inputLocked = false; }, left);
+        },
+
         // Vote with server acknowledgement; retries while the connection recovers.
         vote(authorId, attempt = 0) {
           this.submitVote('vote', { authorId, photoId: this.currentPhotoId }, attempt);
@@ -2430,7 +2456,7 @@
           this.submitVote('answer', { optionIndex, questionId: this.question ? this.question.id : undefined }, attempt);
         },
         submitVote(event, payload, attempt = 0) {
-          if (this.hasVotedCurrent || (this.votePending && attempt === 0)) return;
+          if (this.hasVotedCurrent || (this.votePending && attempt === 0) || (this.inputLocked && attempt === 0)) return;
           const key = this.itemKey;
           this.votePending = true;
           this.voteError = '';

@@ -757,6 +757,7 @@ function statePayload(state) {
     roundAwards: state.roundAwards,         // { playerId: points } only when revealed
     speedMode: state.speedMode,
     speedWindow: state.speedWindow,
+    roundElapsedMs: state.session.state === 'playing' ? roundElapsed(state.session) : null, // phones: input lock
     pointsLimits: POINTS,
     pointsDefaults: pointsDefaults(state.session),
     theme: state.session.theme || 'none',
@@ -842,7 +843,7 @@ app.get('/api/state', (req, res) => {
       state.currentPhoto = p;
     }
   }
-  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), reactions: reactionsInfo(state.session), sfx: sfxInfo(state.session), ...autoInfo(state.session) });
+  res.json({ ...state, currentPhotoAuthorName: revealedAuthorName(state), maxUploadMB: MAX_UPLOAD_MB, pointsLimits: POINTS, pointsDefaults: pointsDefaults(state.session), speedWindowLimits: SPEED_WINDOW, theme, musicUrl: musicUrl(theme), roundElapsedMs: state.session.state === 'playing' ? roundElapsed(state.session) : null, reactions: reactionsInfo(state.session), sfx: sfxInfo(state.session), ...autoInfo(state.session) });
 });
 
 // ---- All routes below require admin auth ----

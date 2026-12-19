@@ -1,5 +1,14 @@
 # Changelog — rama review-evento
 
+## Sin respuestas accidentales al cambiar de ronda
+
+- Corrección (evento real): un toque en la barra de reacciones justo cuando el admin pasaba de ronda caía en un
+  botón de respuesta y contestaba sin querer. Ahora, al empezar cada ronda (foto o pregunta), los botones de
+  voto / respuesta del móvil salen atenuados y deshabilitados 1,5 s (`ROUND_INPUT_LOCK_MS`) y luego se activan.
+- Medido desde el inicio de la ronda en el servidor (`roundElapsedMs`): recargar o reconectar con la ronda
+  empezada hace más de 1,5 s da botones activos al momento. Igual para todos: el modo rápido no cambia.
+- Prueba: `test-round-lock-browser.js`.
+
 ## Reacciones tristes
 
 - 😭 y 🤦 se añaden al juego fijo de reacciones: 8 fijos (😂 😮 😍 👏 🙈 📸 😭 🤦) más los 4 de la temática.
