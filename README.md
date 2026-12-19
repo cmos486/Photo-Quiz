@@ -613,10 +613,14 @@ disparan alertas.
 ## Producción (photo-quiz.cmos486.es)
 
 - **Dónde**: LXC 139 del Proxmox (192.168.3.141), en `/root/photo-quiz`, Docker Compose. Desplegado
-  `feature/preguntas` @ `ba11b64` (2026-12-08: un clic en cualquier parte de la TV arranca música y efectos; el
-  botón de música solo silencia/reactiva, sobre el aviso «Sonido bloqueado» arriba a la derecha de `3f0722e`;
-  prueba de humo en producción correcta en Chrome: sin interacción el aviso sale, un clic en la pantalla deja la
-  música sonando y los efectos desbloqueados sin pulsar el botón y quita el aviso, sin errores de JS). El repo del LXC solo va por detrás de
+  `feature/preguntas` @ `fb481fa` (2026-12-19: música de la TV sin silencios (salta los tramos detectados con
+  ffmpeg, incluido el de 126 s de `navidad.mp3`), reacciones 😭 🤦, bloqueo de 1,5 s de los botones al empezar
+  ronda y desempate por rapidez; humo en producción correcto por la URL pública con el lote `TEST-SMOKE`: partida
+  mixta de 8 rondas con 3 jugadores, dos empatados a 28 puntos quedan 1º y 2º con «desempate por rapidez» en el
+  podio y el ranking, 😭 y 🤦 llegan a la TV, toques durante el bloqueo sin respuesta, música sonando toda la
+  partida con 400 ms de silencio como máximo cruzando el tramo de 16:47, cero errores de JS y de log; limpieza
+  verificada: jugadores, autores, fotos, lotes reales, historial y ajustes idénticos a antes). Rollback:
+  `ba11b64` (copias `data.bak-2026-12-19` y `data/quiz.db*.bak13`). El repo del LXC solo va por detrás de
   `origin` en documentación.
 - **Ruta de red**: cliente → Caddy + CrowdSec (LXC 147, contenedores `argos-prod-caddy` y
   `argos-prod-crowdsec`, AppSec/WAF activo) → contenedor :3001. No hay Cloudflare ni Zoraxy (LXC 130, parado) en
